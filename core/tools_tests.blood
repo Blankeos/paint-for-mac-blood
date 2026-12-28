@@ -1,0 +1,66 @@
+namespace paint
+
+test "keys pick tools" {
+    assert tool_of("B") == .Some(.Brush) && tool_of("V") == .Some(.Select) && tool_of("Z") == .None
+    assert Tool.Brush.step() == 3.0 && Tool.Pencil.step() == 1.0 && Tool.Text.step() == 4.0 && Tool.Line.step() == 1.0
+    assert !Tool.Fill.has_size() && Tool.Eraser.is_brush() && Tool.Rect.is_shape()
+}
+
+test "colours are read and written" {
+    assert read_hex("#22b14c") == .Some(0x22b14c) && read_hex(" ABC ") == .Some(0xaabbcc) && read_hex("12345") == .None && read_hex("#ggg") == .None
+    assert write_hex(0x00a2e8) == "#00a2e8" && rgb_of(pixel_of(0x123456)) == 0x123456
+}
+
+test "sizes that are not allowed say why" {
+    assert size_fault(.Some(800.0), .Some(600.0)) == "" && size_fault(.None, .Some(5.0)) == "Enter a width and a height."
+    assert size_fault(.Some(20.5), .Some(50.0)).starts_with("Width and height") && size_fault(.Some(9.0), .Some(600.0)) == "Minimum size is 16 × 16 px."
+    assert size_fault(.Some(3001.0), .Some(16.0)) == "Maximum side length is 3,000 px." && size_fault(.Some(3000.0), .Some(2001.0)).starts_with("That is over 6")
+}
+
+test "large pictures are made to fit" {
+    assert fit_within(800, 600) == (800, 600, false)
+    let (w, h, less) = fit_within(6000, 1000)
+    assert w == 3000 && h == 500 && less
+    let (a, b, _) = fit_within(4000, 4000)
+    assert a * b <= PIXELS_MOST && a > 2440 && a == b
+    assert fit_within(0, 5) == (0, 0, false)
+}
+
+test "a resized canvas keeps its anchor" {
+    assert landing(100, 200, 0) == 0 && landing(100, 200, 1) == 50 && landing(100, 200, 2) == 100
+    assert landing(200, 100, 0) == 0 && landing(200, 100, 1) == -50 && landing(200, 100, 2) == -100
+}
+
+test "sizes of files" {
+    assert write_bytes(.None) == "—" && write_bytes(.Some(512)) == "512 B" && write_bytes(.Some(9830)) == "9.6 KB" && write_bytes(.Some(200 * 1024)) == "200 KB" && write_bytes(.Some(1572864)) == "1.50 MB"
+    assert grouped(6000000) == "6,000,000" && grouped(999) == "999"
+}
+
+test "names of files" {
+    assert file_stem("/a/b/cat.photo.png") == "cat.photo" && file_stem(".hidden") == ".hidden" && file_stem("") == "Untitled"
+    assert safe_name(" a/b:c  d ") == "a-b-c d" && safe_name("...") == "untitled" && safe_name("Zoë 1") == "Zoë 1"
+}
+
+test "typing" {
+    let t = Typing {}
+    t.insert("Héllo\r\nyou")
+    assert t.text == "Héllo\nyou" && t.at == 10 && t.line(t.at) == (1, 7)
+    t.go(before(t.text, 3), true)
+    assert t.at == 1 && t.picked() == "éllo\nyou"
+    t.erase(0)
+    assert t.text == "H" && t.at == 1
+    t.erase(before(t.text, t.at))
+    assert t.text == "" && !has_ink(" \n ")
+    assert word_before("one two  three", 9) == 4 && word_after("one two  three", 3) == 7 && after("é", 0) == 2
+    assert line_room(32.0) == 40.0 && line_room(10.0) == 13.0
+}
+
+test "what is remembered comes back" {
+    let p = Prefs { color: 0x22b14c, shade: .Some(.Dark), layers: true }
+    for c in [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 3u32] { p.used(c) }
+    assert p.recent == [3, 7, 6, 5, 4, 2]
+    let q = read_prefs(p.write())
+    assert q.color == 0x22b14c && q.second == 0xffffff && q.recent == p.recent && q.shade == .Some(.Dark) && q.layers
+    let r = read_prefs("{\"color\":7,\"recent\":[\"#fff\",\"nope\",\"#FFFFFF\"],\"theme\":\"blue\"}")
+    assert r.color == 0 && r.recent == [0xffffff] && r.shade is .None && read_prefs("not json").recent.is_empty()
+}

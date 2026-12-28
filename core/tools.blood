@@ -1,0 +1,72 @@
+/// The tools, their keys and sizes, and the palette.
+namespace paint
+
+@derive(Copy, Eq, Show) pub enum Tool { Select, Hand, Pencil, Brush, Eraser, Text, Line, Rect, Ellipse, Fill, Eyedropper }
+
+pub struct ToolFacts { label: str, key: str, size: f64 = 0.0, least: f64 = 0.0, most: f64 = 0.0 }
+
+pub fn Tool.facts(t: Tool) -> ToolFacts {
+    match t {
+        .Select => ToolFacts { label: "Select", key: "V" }
+        .Hand => ToolFacts { label: "Pan", key: "H" }
+        .Pencil => ToolFacts { label: "Pencil", key: "P", size: 2.0, least: 1.0, most: 24.0 }
+        .Brush => ToolFacts { label: "Brush", key: "B", size: 16.0, least: 1.0, most: 96.0 }
+        .Eraser => ToolFacts { label: "Eraser", key: "E", size: 24.0, least: 1.0, most: 96.0 }
+        .Text => ToolFacts { label: "Text", key: "T", size: 32.0, least: 10.0, most: 120.0 }
+        .Line => ToolFacts { label: "Line", key: "L", size: 4.0, least: 1.0, most: 32.0 }
+        .Rect => ToolFacts { label: "Rectangle", key: "R", size: 4.0, least: 1.0, most: 32.0 }
+        .Ellipse => ToolFacts { label: "Ellipse", key: "O", size: 4.0, least: 1.0, most: 32.0 }
+        .Fill => ToolFacts { label: "Fill", key: "G" }
+        .Eyedropper => ToolFacts { label: "Eyedropper", key: "I" }
+    }
+}
+
+pub const TOOLS: [Tool; 11] = [.Select, .Hand, .Pencil, .Brush, .Eraser, .Text, .Line, .Rect, .Ellipse, .Fill, .Eyedropper]
+
+pub fn Tool.has_size(t: Tool) -> bool { t.facts().most > 0.0 }
+pub fn Tool.is_brush(t: Tool) -> bool { t is .Pencil | .Brush | .Eraser }
+pub fn Tool.is_shape(t: Tool) -> bool { t is .Line | .Rect | .Ellipse }
+
+/// The tool a key picks, in upper case.
+pub fn tool_of(key: str) -> Option<Tool> { for t in TOOLS { if t.facts().key == key { return .Some(t) } }; .None }
+
+/// How far `[` and `]` go.
+pub fn Tool.step(t: Tool) -> f64 { round_up(t.facts().most / 32.0).max(1.0) }
+
+pub const FILL_TOLERANCE: u32 = 32
+pub const FILL_TOLERANCE_MOST: u32 = 128
+
+/// 0xRRGGBB, two rows of ten.
+pub const PALETTE: [(str, u32); 20] = [
+    ("Black", 0x000000), ("Dark gray", 0x7f7f7f), ("Dark red", 0x880015), ("Red", 0xed1c24), ("Orange", 0xff7f27), ("Yellow", 0xfff200), ("Green", 0x22b14c), ("Turquoise", 0x00a2e8), ("Indigo", 0x3f48cc), ("Purple", 0xa349a4)
+    ("White", 0xffffff), ("Light gray", 0xc3c3c3), ("Brown", 0xb97a57), ("Pink", 0xffaec9), ("Gold", 0xffc90e), ("Light yellow", 0xefe4b0), ("Lime", 0xb5e61d), ("Light blue", 0x99d9ea), ("Blue-gray", 0x7092be), ("Lavender", 0xc8bfe7)
+]
+
+/// A pixel of an 0xRRGGBB colour.
+pub fn pixel_of(rgb: u32) -> u32 { rgba((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255) }
+pub fn rgb_of(pixel: u32) -> u32 { (red_of(pixel) << 16) | (green_of(pixel) << 8) | blue_of(pixel) }
+
+priv fn hex_digit(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { .Some((c - '0').to_u32()) } else if c >= 'a' && c <= 'f' { .Some((c - 'a').to_u32() + 10) } else if c >= 'A' && c <= 'F' { .Some((c - 'A').to_u32() + 10) } else { .None }
+}
+
+/// Reads `#abc`, `abc`, `#aabbcc` or `aabbcc`.
+pub fn read_hex(text: str) -> Option<u32> {
+    let t = text.trim().clone()
+    let from: u64 = if t.starts_with("#") { 1 } else { 0 }
+    let n = t.len() - from
+    if n != 3 && n != 6 { return .None }
+    let out: u32 = 0
+    for i in from..t.len() {
+        let .Some(d) = hex_digit(t.byte(i)) else { return .None }
+        out = if n == 3 { (out << 8) | (d << 4) | d } else { (out << 4) | d }
+    }
+    .Some(out)
+}
+
+pub fn write_hex(rgb: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0..6u32 { let d = ((rgb >> (20 - i * 4)) & 15).to_u64(); out.push(digits[d..d + 1]) }
+    out
+}
