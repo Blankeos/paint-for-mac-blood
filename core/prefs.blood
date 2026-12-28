@@ -1,0 +1,37 @@
+/// What the app remembers from one time to the next: colours, the theme, and whether the layers are open.
+namespace paint
+
+@derive(Copy, Eq, Show) pub enum Shade { Light, Dark }
+
+pub const RECENT_MOST: u64 = 6
+
+pub struct Prefs { color: u32 = 0x000000, second: u32 = 0xffffff, recent: Vec<u32> = [], shade: Option<Shade> = .None, layers: bool = true }
+
+pub fn Prefs.used(mut p: Prefs, rgb: u32) {
+    let kept: Vec<u32> = [rgb]
+    for c in p.recent { if c != rgb && kept.len() < RECENT_MOST { kept.push(c) } }
+    p.recent = kept
+}
+
+pub fn Prefs.write(p: Prefs) -> str {
+    let shade = match p.shade { .Some(.Dark) => ",\"theme\":\"dark\"", .Some(.Light) => ",\"theme\":\"light\"", .None => "" }
+    let recent: Vec<str> = []
+    for c in p.recent { recent.push("\"${write_hex(c)}\"") }
+    "{\"color\":\"${write_hex(p.color)}\",\"secondary\":\"${write_hex(p.second)}\",\"recent\":[${std.text.join(recent, ",")}]${shade},\"layersOpen\":${p.layers}}\n"
+}
+
+/// Reads what was written. Anything missing or broken keeps its usual value.
+pub fn read_prefs(text: str) -> Prefs {
+    let p = Prefs {}
+    let .Ok(v) = (try std.json.Value.parse(text)) else { return p }
+    if word_in(v, "color") is .Some(s) { if read_hex(s) is .Some(c) { p.color = c } }
+    if word_in(v, "secondary") is .Some(s) { if read_hex(s) is .Some(c) { p.second = c } }
+    if word_in(v, "theme") is .Some(s) { p.shade = match s { "dark" => .Some(.Dark), "light" => .Some(.Light), _ => .None } }
+    if v.get_view("layersOpen") is .Some(b) { if b is .Bool(on) { p.layers = on } }
+    if v.get_view("recent") is .Some(all) {
+        if all is .List(items) { for i in 0..items.len() { if items[i] is .Str(s) { if read_hex(s) is .Some(c) { if !p.recent.contains(c) && p.recent.len() < RECENT_MOST { p.recent.push(c) } } } } }
+    }
+    p
+}
+
+priv fn word_in(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(x) { if x is .Str(s) { return .Some(s.clone()) } }; .None }
