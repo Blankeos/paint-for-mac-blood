@@ -1,0 +1,100 @@
+/// What `ui` has no door for on a Mac: `mac/shell.m`.
+namespace paint
+
+pub extern service Shell {
+    fn early() = "paint_early"
+    fn setup(w: f64, h: f64) = "paint_setup"
+    fn fonts() -> u64 = "paint_fonts"
+    fn visible() -> u64 = "paint_visible"
+    fn reduce_motion() -> u64 = "paint_reduce_motion"
+    fn system_dark() -> u64 = "paint_system_dark"
+    fn folder(mut out: [u8]) -> u64 = "paint_folder"
+    fn menu_take() -> u64 = "paint_menu_take"
+    fn quitting() -> u64 = "paint_quitting"
+    /// Each asks for a file and says how long its path is, 0 when nothing was chosen.
+    fn pick(mut out: [u8]) -> u64 = "paint_pick"
+    fn save_as(name: [u8], mut out: [u8]) -> u64 = "paint_save_as"
+    fn hovering() -> u64 = "paint_hovering"
+    fn drop_take(mut out: [u8]) -> u64 = "paint_drop_take"
+    /// How far two fingers spread since the last time this was asked, as a factor, then where: 1 is x and 2 is y.
+    fn pinch(what: u64) -> f64 = "paint_pinch"
+    fn own_board() = "paint_own_board"
+    fn drop_board() = "paint_drop_board"
+    fn copy(png: [u8]) -> u64 = "paint_copy"
+    fn mix(rgb: u64) = "paint_mix"
+    fn mixed() -> u64 = "paint_mixed"
+    fn hints_clear() = "paint_hints_clear"
+    fn hint(x: f64, y: f64, w: f64, h: f64, text: [u8]) = "paint_hint"
+    fn pointer(kind: u64) = "paint_pointer"
+    fn hand(what: u64, x: f64, y: f64) = "paint_hand"
+}
+
+/// Opens pictures of every kind the Mac knows. Two slots, so that the window and its helper never share one: that is what makes this safe from both threads.
+pub shareable extern service Pictures {
+    fn open(slot: u64, path: [u8]) -> u64 = "paint_open"
+    fn paste() -> u64 = "paint_paste"
+    fn pixels(slot: u64, w: u64, h: u64, mut out: [u8]) -> u64 = "paint_pixels"
+}
+
+/// Letters on the canvas.
+pub extern service Letters {
+    fn lay(text: [u8], look: u64, size: f64, line: f64, at: u64, from: u64) -> u64 = "paint_text"
+    fn fact(i: u64) -> f64 = "paint_text_fact"
+    fn ink(rgb: u64, mut out: [u8]) -> u64 = "paint_text_ink"
+}
+
+/// Room for a path, and what was put in it.
+priv fn text_of(b: Vec<u8>, n: u64) -> str { std.text.from_utf8_lossy(b.view_of()[0..n]) }
+priv fn path_room() -> Vec<u8> { Vec.filled<u8>(4096, 0) }
+
+pub fn app_folder() -> str needs { Shell } { let b = path_room(); let n = { let into: [u8] = b.slice_mut(0, 4096); Shell.folder(mut into) }; text_of(b, n) }
+pub fn pick_picture() -> str needs { Shell } { let b = path_room(); let n = { let into: [u8] = b.slice_mut(0, 4096); Shell.pick(mut into) }; text_of(b, n) }
+pub fn pick_place(name: str) -> str needs { Shell } { let b = path_room(); let n = { let into: [u8] = b.slice_mut(0, 4096); Shell.save_as(name, mut into) }; text_of(b, n) }
+pub fn take_drop() -> str needs { Shell } { let b = path_room(); let n = { let into: [u8] = b.slice_mut(0, 4096); Shell.drop_take(mut into) }; text_of(b, n) }
+
+/// The bytes of a picture as pixels.
+pub fn pixels_of_bytes(b: Vec<u8>) -> Vec<u32> {
+    let n = b.len() / 4
+    let out: Vec<u32> = Vec.filled<u32>(n, 0)
+    let whole = n / 4 * 4
+    let i: u64 = 0
+    { let to: [u32] = out.slice_mut(0, n); let from: [u8] = b.view_of(); while i < whole { std.simd.u32x4.store_slice(std.simd.u32x4.load(from, i * 4), mut to, i); i += 4 } }
+    while i < n { out[i] = rgba(b[i * 4].to_u32(), b[i * 4 + 1].to_u32(), b[i * 4 + 2].to_u32(), b[i * 4 + 3].to_u32()); i += 1 }
+    out
+}
+
+/// The picture that waits in a slot, made smaller when it is larger than a canvas may be.
+priv fn take_picture(slot: u64, size: u64) -> Option<(Pix, bool)> needs { Pictures } {
+    if size == 0 { return .None }
+    let (w, h, scaled) = fit_within(size >> 32, size & 0xffffffff)
+    let b: Vec<u8> = Vec.filled<u8>(w * h * 4, 0)
+    let ok = { let into: [u8] = b.slice_mut(0, w * h * 4); Pictures.pixels(slot, w, h, mut into) }
+    if ok == 0 { .None } else { .Some((Pix { w, h, px: pixels_of_bytes(b) }, scaled)) }
+}
+
+pub fn open_picture(path: str) -> Option<(Pix, bool)> needs { Pictures } { take_picture(0, Pictures.open(0, path)) }
+pub fn paste_picture() -> Option<(Pix, bool)> needs { Pictures } { take_picture(1, Pictures.paste()) }
+
+/// A picture as the bytes of a PNG.
+pub fn png_of(p: Pix) -> Vec<u8> {
+    try { image.png_encode(image.Image { w: p.w.to_u32(), h: p.h.to_u32(), pixels: bytes_of_pixels(p.px.view_of()) })? } catch { _ => [] }
+}
+
+/// Lays out the text that is being typed, and draws it into the canvas's ink.
+pub fn App.draw_letters(mut a: App) needs { Letters } {
+    let Some(d) = a.c.draft else { a.lay = Lay {}; return }
+    let s: view TextStyle = a.letters
+    let look: u64 = (match s.face { .Sans => 0, .Serif => 1, .Mono => 2 }) + (if s.bold { 4 } else { 0 }) + (if s.italic { 8 } else { 0 })
+    let at = d.typing.at + d.typing.marked.len()
+    let size = Letters.lay(d.typing.shown(), look, s.size, line_room(s.size), at, if d.typing.marked.len() > 0 { at } else { d.typing.from })
+    let (w, h) = (size >> 32, size & 0xffffffff)
+    let picked: Vec<Frame> = []
+    for i in 0..Letters.fact(6).to_u64() { picked.push(Frame { x: Letters.fact(7 + i * 4), y: Letters.fact(8 + i * 4), w: Letters.fact(9 + i * 4), h: Letters.fact(10 + i * 4) }) }
+    a.lay = Lay { wide: Letters.fact(0), lines: Letters.fact(1).to_u64(), caret_x: Letters.fact(2), caret_y: Letters.fact(3), picked }
+    let b: Vec<u8> = Vec.filled<u8>(w * h * 4, 0)
+    let _ = { let into: [u8] = b.slice_mut(0, w * h * 4); Letters.ink(a.c.inked.to_u64(), mut into) }
+    a.c.ink = Pix { w, h, px: pixels_of_bytes(b) }
+    a.c.ink_x = Letters.fact(4).to_i64()
+    a.c.ink_y = Letters.fact(5).to_i64()
+    a.c.ink_mark += 1
+}
