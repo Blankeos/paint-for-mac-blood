@@ -3,6 +3,9 @@ namespace paint
 
 @derive(Copy) priv struct Spot { col: u64, row: u64 }
 
+/// A tile as it came out: its pixels, or its one colour and size.
+priv struct Drawn { pix: Pix, plain: Option<(u32, Area)> }
+
 /// This tile has to be drawn again.
 priv fn Board.spoil(mut b: Board, at: (u64, u64)) { if move b.tiles.remove(at) is .Some(t) { t.old = true; b.tiles.insert(at, t) } }
 
@@ -33,18 +36,19 @@ pub fn App.refresh_board(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, s
     if work.is_empty() { return }
     let c: view Canvas = a.c
     let check = CHECK * a.px
-    let made = std.tasks.par_map(work.view_of(), { s => c.tile(s.col, s.row, k, check) })
+    let made = std.tasks.par_map(work.view_of(), { s => if c.plain_tile(s.col, s.row, k) is .Some(p) { Drawn { pix: Pix.new(0, 0, 0), plain: .Some(p) } } else { Drawn { pix: c.tile(s.col, s.row, k, check), plain: .None } } })
     let i: u64 = 0
-    for p in move made {
+    for d in move made {
         let at = (work[i].col, work[i].row)
         i += 1
         let was = if a.art.board.tiles.get_view(at) is .Some(t) { t.image } else { ui.ImageId.none() }
-        let flat = p.one_colour()
+        let p: view Pix = d.pix
+        let (flat, w, h) = if d.plain is .Some(x) { (Option.Some(x.0), x.1.w, x.1.h) } else { (p.one_colour(), p.w, p.h) }
         let image = if flat.is_some() { if !was.is_none() { sh.release_image(was) }; ui.ImageId.none() } else {
             let bytes = bytes_of_pixels(p.px.view_of())
             if was.is_none() { sh.upload_image(bytes.view_of(), p.w, p.h) } else { sh.replace_image(was, bytes.view_of(), p.w, p.h) }
         }
-        a.art.board.tiles.insert(at, Tile { image, flat, w: p.w, h: p.h, old: false })
+        a.art.board.tiles.insert(at, Tile { image, flat, w, h, old: false })
     }
 }
 

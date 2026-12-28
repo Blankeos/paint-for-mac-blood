@@ -48,3 +48,23 @@ test "a change only touches the tiles around it" {
     assert tiles_of(Area { x: 10, y: 10, w: 5, h: 5 }, 2.0) == Area { x: 0, y: 0, w: 1, h: 1 }
     assert tiles_of(Area { x: 250, y: 600, w: 20, h: 1 }, 2.0) == Area { x: 0, y: 2, w: 2, h: 1 }
 }
+
+test "a tile is only called plain when drawing it gives that one colour" {
+    let c = shown(900, 700, 1.0)
+    c.doc.layers[0].pix.put(530, 20, 0xff0000ff)
+    c.doc.refresh()
+    let plain: u64 = 0
+    for k in [0.37f64, 0.5, 1.0, 1.2, 1.68, 3.0] {
+        c.zoom = k
+        for row in 0..reach_of(700, k) / TILE + 1 {
+            for col in 0..reach_of(900, k) / TILE + 1 {
+                if c.plain_tile(col, row, k) is .Some(p) {
+                    let t = c.tile(col, row, k, 8.0)
+                    plain += 1
+                    assert t.one_colour() == .Some(p.0) && t.w == p.1.w && t.h == p.1.h
+                }
+            }
+        }
+    }
+    assert plain > 20
+}

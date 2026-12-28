@@ -216,6 +216,25 @@ pub fn Canvas.tile(c: Canvas, col: u64, row: u64, k: f64, check: f64) -> Pix {
     out
 }
 
+/// The one colour of a tile, found without drawing it: where nothing floats, and the picture is all one colour under it.
+pub fn Canvas.plain_tile(c: Canvas, col: u64, row: u64, k: f64) -> Option<(u32, Area)> {
+    if c.lifted.is_some() || c.draft.is_some() || c.mode is .Shape { .. } { return .None }
+    let src: view Pix = c.doc.seen()
+    let a = Area { x: col * TILE, y: row * TILE, w: TILE, h: TILE }.meet(Area { x: 0, y: 0, w: reach_of(src.w, k), h: reach_of(src.h, k) })
+    if a.is_empty() || a.right().to_f64() > src.w.to_f64() * k || a.bottom().to_f64() > src.h.to_f64() * k { return .None }
+    // Blending looks a pixel or two further.
+    let far = (2.0 / k).max(1.0) + 1.0
+    let (x0, y0) = ((a.x.to_f64() / k - far).max(0.0).to_u64(), (a.y.to_f64() / k - far).max(0.0).to_u64())
+    let (x1, y1) = (std.num.min<u64>((a.right().to_f64() / k + far).ceil().to_u64(), src.w), std.num.min<u64>((a.bottom().to_f64() / k + far).ceil().to_u64(), src.h))
+    let one = src.px[y0 * src.w + x0]
+    if one >> 24 != 255 && !(one >> 24 == 0 && c.doc.white) { return .None }
+    for y in y0..y1 {
+        let (same, _) = row_facts(src.px.view_of()[y * src.w + x0..y * src.w + x1])
+        if !same || src.px[y * src.w + x0] != one { return .None }
+    }
+    .Some((if one >> 24 == 255 { one } else { WHITE }, a))
+}
+
 /// Puts white, or the grey squares, behind what can be seen through.
 @overflow(wrap)
 priv fn under_lay(mut p: Pix, a: Area, white: bool, check: f64) {
