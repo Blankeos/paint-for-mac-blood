@@ -256,7 +256,12 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
         if remember { if kept == 0 { kept = now } else if now > kept + SECOND / 2 || watching { remember = false; kept = 0; try { std.sys.Fs.write_atomic(place, std.bytes.of_str(a.prefs.write()).view_of())? } catch { std.sys.IoError { .. } => () } } }
         // What was asked to have the keyboard may only exist now that it has been drawn.
         if a.focus is .Some(id) {
-            if scene.focused() == id || tries > 4 { a.focus = .None; tries = 0 }
+            if scene.focused() == id || tries > 4 {
+                a.focus = .None
+                tries = 0
+                // What a field holds is picked, so that typing takes its place.
+                if a.naming.is_some() || id == sheet_id("wide") { scene.input(mut a, .Key { key: .Char { ch: 97 }, mods: ui.Mods { cmd: true } }); again = true }
+            }
             else { tries += 1; if scene.rect_of(id).is_some() { scene.input(mut a, .Focus { id }) }; again = true }
         }
         play.shoot(mut sh, start, again || a.png_asked)
