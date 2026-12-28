@@ -1,0 +1,46 @@
+/// Text that is typed on the canvas.
+namespace paint
+
+@derive(Copy, Eq, Show) pub enum Face { Sans, Serif, Mono }
+@derive(Copy, Eq, Show) pub struct TextStyle { face: Face = .Sans, size: f64 = 32.0, bold: bool = false, italic: bool = false }
+
+/// The room one line takes, in pixels.
+pub fn line_room(size: f64) -> f64 { (size + 2.0).max(round_up(size * 1.25)) }
+
+pub fn has_ink(text: str) -> bool { text.trim().len() > 0 }
+
+/// What is being typed, with its caret. Offsets are bytes, always between two characters.
+pub struct Typing { text: str = "", at: u64 = 0, from: u64 = 0, marked: str = "" }
+
+pub fn Typing.span(t: Typing) -> (u64, u64) { if t.at < t.from { (t.at, t.from) } else { (t.from, t.at) } }
+pub fn Typing.picked(t: Typing) -> str { let (a, b) = t.span(); t.text[a..b].clone() }
+
+/// The text as it looks while an accent or a word of an input method is still open.
+pub fn Typing.shown(t: Typing) -> str { if t.marked.len() == 0 { t.text.clone() } else { "${t.text[0..t.at]}${t.marked}${t.text[t.at..]}" } }
+
+pub fn Typing.insert(mut t: Typing, s: str) {
+    let (a, b) = t.span()
+    let clean = s.replace("\r\n", "\n").replace("\r", "\n")
+    t.text = "${t.text[0..a]}${clean}${t.text[b..]}"
+    t.at = a + clean.len()
+    t.from = t.at
+    t.marked = ""
+}
+
+pub fn before(s: str, at: u64) -> u64 { if at == 0 { 0 } else { s.floor_char_boundary(at - 1) } }
+pub fn after(s: str, at: u64) -> u64 { let i = at + 1; while i < s.len() && !s.is_char_boundary(i) { i += 1 }; std.num.min<u64>(i, s.len()) }
+
+pub fn line_start(s: str, at: u64) -> u64 { let i = at; while i > 0 && s.byte(i - 1) != '\n' { i -= 1 }; i }
+pub fn line_end(s: str, at: u64) -> u64 { let i = at; while i < s.len() && s.byte(i) != '\n' { i += 1 }; i }
+
+priv fn gap(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' }
+pub fn word_before(s: str, at: u64) -> u64 { let i = at; while i > 0 && gap(s.byte(i - 1)) { i -= 1 }; while i > 0 && !gap(s.byte(i - 1)) { i -= 1 }; i }
+pub fn word_after(s: str, at: u64) -> u64 { let i = at; while i < s.len() && gap(s.byte(i)) { i += 1 }; while i < s.len() && !gap(s.byte(i)) { i += 1 }; i }
+
+/// Moves the caret to `to`, taking the selection along when `keep`.
+pub fn Typing.go(mut t: Typing, to: u64, keep: bool) { t.at = to; if !keep { t.from = to } }
+
+pub fn Typing.erase(mut t: Typing, to: u64) { if t.at == t.from { t.at = to }; t.insert("") }
+
+/// Which line the caret is on, and where that line starts.
+pub fn Typing.line(t: Typing, at: u64) -> (u64, u64) { let n: u64 = 0; for i in 0..at { if t.text.byte(i) == '\n' { n += 1 } }; (n, line_start(t.text, at)) }
