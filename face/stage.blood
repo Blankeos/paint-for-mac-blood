@@ -38,8 +38,10 @@ priv fn draw_paper(mut v: ui.View<Msg>, a: App) {
     let (w, h) = ((c.doc.w.to_f64() * c.zoom).to_f32(), (c.doc.h.to_f64() * c.zoom).to_f32())
     // The shadow. It only shows outside the paper.
     if x + w > -30.0 && y + h > -30.0 {
+        // It is as many pixels wide on every screen.
+        let k = if a.px > 0.0 { (2.0 / a.px).to_f32() } else { 1.0 }
         placed(mut v, "shade", x, y, w, h) { mut v =>
-            v.rect("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(0xffffff)), shadow_blur: 9.0, shadow_dy: 2.0, shadow_alpha: 0.22 }) })
+            v.rect("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(0xffffff)), shadow_blur: 9.0 * k, shadow_dy: 2.0 * k, shadow_alpha: 0.45 }) })
         }
     }
     let b: view Board = a.art.board
@@ -128,7 +130,7 @@ priv fn draw_box(mut v: ui.View<Msg>, a: App) {
                 let p = spun(mid, sx.to_f32() * (ex - 1.0), sy.to_f32() * (ey - 1.0), turn)
                 let (fill, plain) = (hue(if hot { l.tint } else { l.panel }), turn == 0.0)
                 v.stack_at("handle", i, at_box(p.x - r, p.y - r)) { mut v =>
-                    let style = if plain { ui.Style { bg: .Some(fill), border_w: 1.5, border: .Some(accent), radius: 2.0, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.28 } } else { ui.Style { bg: .Some(accent), radius: r - 0.5, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.28 } }
+                    let style = if plain { ui.Style { bg: .Some(fill), border_w: 1.5, border: .Some(accent), radius: 2.0, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.51 } } else { ui.Style { bg: .Some(accent), radius: r - 0.5, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.51 } }
                     v.rect("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(style) })
                 }
                 if !plain { v.stack_at("nut", i, at_box(p.x - 10.0, p.y - 10.0)) { mut v => v.canvas_static("it", ui.Size { w: 20.0, h: 20.0 }) { mut c => nut(mut c, ui.canvas.Pt.new(10.0, 10.0), r, turn, fill, accent) } } }
@@ -138,7 +140,7 @@ priv fn draw_box(mut v: ui.View<Msg>, a: App) {
             let r: f32 = if hot { 11.88 } else { 11.0 }
             let p = spun(mid, 0.0, 0.0 - ey - 23.0, turn)
             v.stack("turner", at_box(p.x - r, p.y - r)) { mut v =>
-                v.stack("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(ui.Style { bg: .Some(hue(if hot { l.strong } else { l.accent })), border_w: 1.5, border: .Some(hue(l.panel)), radius: r, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.34 }) }) { mut v =>
+                v.stack("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(ui.Style { bg: .Some(hue(if hot { l.strong } else { l.accent })), border_w: 1.5, border: .Some(hue(l.panel)), radius: r, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.6 }) }) { mut v =>
                     draw_icon(mut v, a, "icon", r - 6.5, r - 6.5, turner_mark(l, t.angle), 1.0)
                 }
             }
@@ -152,7 +154,7 @@ priv fn draw_box(mut v: ui.View<Msg>, a: App) {
     let wide = v.measure_text(label, type_of(11.5, HALF)) + 18.0
     placed(mut v, "says", low.x.to_f32() - wide / 2.0, low.y.to_f32() + 16.0, wide, 23.0) { mut v =>
         let ink = if l.dark { 0x1a1a1au32 } else { l.panel }
-        v.stack("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(if l.dark { 0xf3f3f3 } else { l.ink }), 0.94)), radius: 11.5, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.24 }) }) { mut v =>
+        v.stack("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(if l.dark { 0xf3f3f3 } else { l.ink }), 0.94)), radius: 11.5, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.45 }) }) { mut v =>
             let _ = v.paint_text(label, ui.PaintText { at: ui.Rect.new(9.0, 4.0, 400.0, 15.0), color: hue(ink), font: ui.Font { tabular_digits: true, ..type_of(11.5, HALF) } })
         }
     }
@@ -241,7 +243,7 @@ priv fn draw_toast(mut v: ui.View<Msg>, a: App, r: ui.Rect) {
     let m = toast_mark(l, t.tone)
     let (ground, edge, ink): (u32, u32, u32) = if t.tone != .Bad { (l.toast, l.toast_edge, l.ink) } else if l.dark { (0x4a1f1f, 0x6b2b2b, 0xffd0d0) } else { (0xfde7e7, 0xf3b8b8, 0x8a1b1b) }
     v.stack("toast", at_box((r.w - w) / 2.0, r.h - 92.19)) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(hue(ground)), border_w: 1.0, border: .Some(hue(edge)), radius: 6.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.16, fade_enter: !a.calm })
+        let style = v.style(ui.Style { bg: .Some(hue(ground)), border_w: 1.0, border: .Some(hue(edge)), radius: 6.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.32, fade_enter: !a.calm })
         v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 34.19 }, style }) { mut v =>
             write(mut v, 37.0, 9.0, 16.19, t.text, 12.0, HALF, hue(ink))
             draw_icon(mut v, a, "icon", 13.0, 9.1, m, 1.0)
@@ -278,7 +280,7 @@ priv fn draw_drop(mut v: ui.View<Msg>, a: App, r: ui.Rect) {
         v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(0xfbf8f2), 0.74)), radius: 18.0 }) }) { mut v =>
             dash_frame(mut v, w, h, 18.0, accent)
             v.stack("card", at_box((w - cw) / 2.0, (h - ch) / 2.0)) { mut v =>
-                v.stack("it", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(hue(l.panel)), radius: 8.0, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.18 }) }) { mut v =>
+                v.stack("it", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(hue(l.panel)), radius: 8.0, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.35 }) }) { mut v =>
                     round(mut v, 63.6, 2.0, 52.0, 52.0, 6.0, hue(l.tint), hue(l.tint))
                     write_mid(mut v, cw / 2.0, 63.0, 18.19, "Drop to open as a new canvas", 13.0, HALF, hue(l.ink))
                     write_mid(mut v, cw / 2.0, 86.19, 16.8, "PNG, JPG, WebP, GIF or SVG", 12.0, REGULAR, hue(l.dim))

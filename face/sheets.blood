@@ -6,11 +6,11 @@ priv fn sheet_box(mut v: ui.View<Msg>, a: App, w: f32, h: f32, body: (mut ui.Vie
     let l: view Look = a.look
     let shade = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(0), if l.dark { 0.782 } else { 0.453 })), overlay: true, blocks_input: true, fade_enter: !a.calm })
     v.stack("sheet", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
-        let (x, y) = (((a.w - w) / 2.0).max(0.0), ((a.h - h) / 2.0).max(0.0))
+        let (x, y) = (a.snap(((a.w - w) / 2.0).max(0.0)), a.snap(((a.h - h) / 2.0).max(0.0)))
         v.rect("away", ui.Box { w: .Fill, h: .Fill })
         v.on_input { move e => if e.kind is .Down { .. } && (e.x < x || e.y < y || e.x > x + w || e.y > y + h) { .Send(.Tap(.Close)) } else { .Pass } }
         v.stack("at", at_box(x, y)) { mut v =>
-            let style = v.style(ui.Style { bg: .Some(hue(l.panel)), border_w: 1.0, border: .Some(hue(l.edge)), radius: 8.0, shadow_blur: if l.dark { 40.0 } else { 32.0 }, shadow_dy: if l.dark { 14.0 } else { 12.0 }, shadow_alpha: if l.dark { 0.55 } else { 0.2 }, clip_children: a.sheet == .Keys })
+            let style = v.style(ui.Style { bg: .Some(hue(l.panel)), border_w: 1.0, border: .Some(hue(l.edge)), radius: 8.0, shadow_blur: if l.dark { 40.0 } else { 32.0 }, shadow_dy: if l.dark { 14.0 } else { 12.0 }, shadow_alpha: if l.dark { 0.83 } else { 0.39 }, clip_children: a.sheet == .Keys })
             v.stack("box", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style }) { mut v => body(mut v) }
             v.describe_dialog()
             v.key(.Escape, ui.Mods {}, .Tap(.Close))
