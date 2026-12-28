@@ -135,10 +135,20 @@ test "layers: add, name, hide, fade, merge, remove" {
 }
 
 test "a picture survives being written as a PNG" {
-    let p = Pix.new(17, 9, CLEAR)
-    for y in 0..9u64 { for x in 0..17u64 { p.put(x, y, rgba((x * 15).to_u32(), (y * 28).to_u32(), 77, if x < 4 { 0 } else { (x * 15).to_u32() })) } }
-    let back = try { image.png_decode(png_of(p).view_of(), image.Caps.default(), .Libpng)? } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
-    assert back.w == 17 && back.h == 9 && back.pixels == bytes_of_pixels(p.px.view_of())
+    // See-through and solid, plain and noisy, down to one pixel.
+    for (w, h, solid, noisy) in [(17u64, 9u64, false, false), (300, 200, true, false), (300, 200, true, true), (300, 200, false, true), (1, 1, false, false), (1, 1, true, false)] {
+        let p = Pix.new(w, h, if solid { WHITE } else { CLEAR })
+        let dice: u32 = 7
+        for y in 0..h {
+            for x in 0..w {
+                dice = dice.wrapping_mul(1664525).wrapping_add(1013904223)
+                let c = if noisy { dice >> 8 } else if x > y { (x / 9 * 40 + y / 7 * 9000).to_u32() } else { continue }
+                p.put(x, y, rgba(c & 255, (c >> 8) & 255, 77, if solid { 255 } else { (c >> 16) & 255 }))
+            }
+        }
+        let back = try { image.png_decode(png_of(p).view_of(), image.Caps.default(), .Libpng)? } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+        assert back.w.to_u64() == w && back.h.to_u64() == h && back.pixels == bytes_of_pixels(p.px.view_of())
+    }
 }
 
 test "a PNG is only saved again while nothing changed" {

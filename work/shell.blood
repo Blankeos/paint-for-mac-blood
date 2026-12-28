@@ -80,11 +80,6 @@ priv fn take_picture(slot: u64, size: u64) -> Option<(Pix, bool)> needs { Pictur
 pub fn open_picture(path: str) -> Option<(Pix, bool)> needs { Pictures } { take_picture(0, Pictures.open(0, path)) }
 pub fn paste_picture() -> Option<(Pix, bool)> needs { Pictures } { take_picture(1, Pictures.paste()) }
 
-/// A picture as the bytes of a PNG.
-pub fn png_of(p: Pix) -> Vec<u8> {
-    try { image.png_encode(image.Image { w: p.w.to_u32(), h: p.h.to_u32(), pixels: bytes_of_pixels(p.px.view_of()) })? } catch { _ => [] }
-}
-
 /// Lays out the text that is being typed, and draws it into the canvas's ink.
 pub fn App.draw_letters(mut a: App) needs { Letters } {
     let Some(d) = a.c.draft else { a.lay = Lay {}; return }

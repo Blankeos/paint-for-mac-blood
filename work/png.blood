@@ -1,0 +1,52 @@
+/// Writes pictures as PNG files.
+namespace paint
+
+/// How hard to look for repeats. From 4 on, plain paper takes ten times as long for files a fifth smaller.
+priv const EFFORT: u8 = 3
+
+/// A picture as the bytes of a PNG, without its alpha when nothing in it can be seen through.
+pub fn png_of(p: Pix) -> Vec<u8> {
+    if p.w == 0 || p.h == 0 { return [] }
+    let out: Vec<u8> = []
+    out.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let solid = p.is_solid()
+    let head: Vec<u8> = []
+    push_wide(mut head, p.w.to_u32())
+    push_wide(mut head, p.h.to_u32())
+    for x in [8u8, if solid { 2 } else { 6 }, 0, 0, 0] { head.push(x) }
+    chunk(mut out, b"IHDR", head)
+    let rows = p.rows(solid)
+    // `image` is quickest at photos. The rest of what people paint has few colours and many repeats.
+    chunk(mut out, b"IDAT", if image.png.photo_residuals(rows) { image.png.compress_rows(move rows) } else { std.compress.deflate.deflate_zlib_level(rows, EFFORT) })
+    chunk(mut out, b"IEND", [])
+    out
+}
+
+/// Every row as what is different from its neighbours, after a byte that says which.
+priv fn Pix.rows(p: Pix, solid: bool) -> Vec<u8> {
+    let bytes = bytes_of_pixels(p.px.view_of())
+    let px: [u8] = bytes.view_of()
+    let (row, wide) = (p.w * 4, 1 + p.w * if solid { 3 } else { 4 })
+    let out: Vec<u8> = Vec.filled<u8>(wide * p.h, 0)
+    let hint: u8 = 2
+    for y in 0..p.h {
+        let now = px[y * row..(y + 1) * row]
+        let above = if y == 0 { px[0..0] } else { px[(y - 1) * row..y * row] }
+        if y > 0 {
+            let same = image.png.try_same_row_tag(now, above, solid)
+            if same != 255 { out[y * wide] = same; hint = same; continue }
+        }
+        hint = image.png.filter_row_hint(now, above, solid, hint, mut out.slice_mut(y * wide, (y + 1) * wide))
+    }
+    out
+}
+
+priv fn push_wide(mut out: Vec<u8>, n: u32) { for s in [24u32, 16, 8, 0] { out.push(((n >> s) & 255).to_u8()) } }
+
+priv fn chunk(mut out: Vec<u8>, name: [u8; 4], data: [u8]) {
+    push_wide(mut out, data.len().to_u32())
+    let from = out.len()
+    out.push_bytes(name)
+    out.push_bytes(data)
+    push_wide(mut out, std.hash.crc32(out.view_of()[from..out.len()]))
+}
