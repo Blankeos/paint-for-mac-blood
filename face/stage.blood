@@ -36,11 +36,10 @@ priv fn draw_paper(mut v: ui.View<Msg>, a: App) {
     let c: view Canvas = a.c
     let (x, y) = (c.pan_x.to_f32(), c.pan_y.to_f32())
     let (w, h) = ((c.doc.w.to_f64() * c.zoom).to_f32(), (c.doc.h.to_f64() * c.zoom).to_f32())
-    // The shadow, and a thin line around the paper. Both only show outside it.
+    // The shadow. It only shows outside the paper.
     if x + w > -30.0 && y + h > -30.0 {
-        let m: f32 = 0.5
-        placed(mut v, "shade", x - m, y - m, w + m * 2.0, h + m * 2.0) { mut v =>
-            v.rect("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(wash(a.look.desk, 0, 0.27)), shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.22 }) })
+        placed(mut v, "shade", x, y, w, h) { mut v =>
+            v.rect("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(0xffffff)), shadow_blur: 9.0, shadow_dy: 2.0, shadow_alpha: 0.22 }) })
         }
     }
     let b: view Board = a.art.board
@@ -57,6 +56,8 @@ priv fn draw_paper(mut v: ui.View<Msg>, a: App) {
             else if !t.image.is_none() { v.image("it", ui.Size { w: tw, h: th }, t.image) }
         }
     }
+    // A thin line on its edge.
+    placed(mut v, "line", x, y, w, h) { mut v => let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: ui.Color.clear(), border_w: 1.0, border_color: ui.Color.with_alpha(hue(0), 0.4) }) }
 }
 
 /// A dashed line between two points.

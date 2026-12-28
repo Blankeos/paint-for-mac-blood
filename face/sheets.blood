@@ -76,7 +76,7 @@ priv fn draw_form(mut v: ui.View<Msg>, a: App, new: bool) {
     let r = if new { let note: f32 = 286.92; let after = note + 15.75 + more + 14.0; let b = if warns { after + 37.39 + 26.0 } else { after + 12.0 }; Rows { note, warn: after, buttons: b, tall: b + 51.0 } } else { Rows { note: 375.17, warn: 0.0, buttons: 416.92 + more, tall: 467.92 + more } }
     sheet_box(mut v, a, 504.0, r.tall) { mut v =>
         let (soft, faint, ink) = (hue(l.soft), hue(l.faint), hue(l.ink))
-        let _ = v.paint_text(if new { "Start a fresh canvas" } else { "Resize canvas" }, ui.PaintText { at: ui.Rect.new(19.0, 20.2, 400.0, 21.6), color: ink, font: ui.Font { letter_spacing: -0.18, ..type_of(18.0, HALF) } })
+        let _ = spaced(mut v, 19.0, 20.2, 21.6, if new { "Start a fresh canvas" } else { "Resize canvas" }, 18.0, HALF, ink, -0.18)
         for (name, x) in [("Width", 19.0f32), ("Height", 279.0)] {
             write(mut v, x, 57.0, 15.4, name, 11.0, HALF, soft)
             round(mut v, x, 78.39, 206.0, 42.0, 11.0, hue(l.field), hue(l.line))
@@ -207,7 +207,7 @@ priv fn draw_sure(mut v: ui.View<Msg>, a: App, why: Why) {
     }
     sheet_box(mut v, a, 424.0, 210.8) { mut v =>
         round(mut v, 19.0, 17.0, 46.0, 46.0, 13.0, hue(l.tint), hue(l.tint))
-        let _ = v.paint_text(title, ui.PaintText { at: ui.Rect.new(19.0, 75.0, 400.0, 22.8), color: hue(l.ink), font: ui.Font { letter_spacing: -0.38, ..type_of(19.0, BOLD) } })
+        let _ = spaced(mut v, 19.0, 75.0, 22.8, title, 19.0, BOLD, hue(l.ink), -0.38)
         let y: f32 = 105.8
         for s in lines_of(mut v, "${what} an image starts a fresh canvas and replaces your current artwork. Export it first if you want to keep it.", 12.0, REGULAR, 386.0) { write(mut v, 19.0, y, 18.0, s, 12.0, REGULAR, hue(l.soft)); y += 18.0 }
         draw_icon(mut v, a, "icon", 31.0, 29.0, Mark { icon: .Image, side: 22.0, ink: l.strong, under: l.tint }, 1.0)
@@ -238,7 +238,7 @@ priv fn draw_keys_sheet(mut v: ui.View<Msg>, a: App) {
     sheet_box(mut v, a, 660.0, tall) { mut v =>
         v.scroll("all", ui.Box { w: .Fixed { pt: 658.0 }, h: .Fixed { pt: tall - 2.0 } }) { mut v =>
             v.stack("page", ui.Box { w: .Fixed { pt: 658.0 }, h: .Fixed { pt: 1145.0 } }) { mut v =>
-                let _ = v.paint_text("Keyboard shortcuts", ui.PaintText { at: ui.Rect.new(18.0, 19.2, 400.0, 21.6), color: hue(l.ink), font: ui.Font { letter_spacing: -0.18, ..type_of(18.0, HALF) } })
+                let _ = spaced(mut v, 18.0, 19.2, 21.6, "Keyboard shortcuts", 18.0, HALF, hue(l.ink), -0.18)
                 key_group(mut v, a, 0, 18.0, 56.0, 273.63)
                 key_group(mut v, a, 1, 311.63, 56.0, 328.36)
                 key_group(mut v, a, 2, 18.0, 525.39, 273.63)
