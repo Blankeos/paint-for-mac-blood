@@ -525,7 +525,8 @@ uint64_t paint_text_ink(uint64_t rgb, uint8_t *out, size_t cap) {
     memset(out, 0, w * h * 4);
     CGContextRef c = paper(out, w, h);
     if (!c) return 0;
-    CGContextSetShouldSmoothFonts(c, false);
+    CGContextSetAllowsFontSmoothing(c, true);
+    CGContextSetShouldSmoothFonts(c, true);
     CGContextSetRGBFillColor(c, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, 1);
     for (NSUInteger i = 0; i < lines.count; i++) {
         double base = text_room + (double)i * text_line + (text_line - text_size) / 2 + text_rise;
