@@ -17,7 +17,6 @@ pub struct Board { k: f64 = 0.0, wide: u64 = 0, tall: u64 = 0, tiles: Map<(u64, 
 
 pub struct Art {
     icons: Vec<Inked>
-    sign: ui.ImageId
     wheel: ui.ImageId
     /// The squares behind the small views of layers.
     checks: ui.ImageId
@@ -27,7 +26,7 @@ pub struct Art {
     board: Board = Board {}
 }
 
-pub fn Art.new() -> Art { Art { icons: [], sign: ui.ImageId.none(), wheel: ui.ImageId.none(), checks: ui.ImageId.none(), thumbs: [] } }
+pub fn Art.new() -> Art { Art { icons: [], wheel: ui.ImageId.none(), checks: ui.ImageId.none(), thumbs: [] } }
 
 pub fn Art.find(x: Art, m: Mark) -> Option<ui.ImageId> { for i in x.icons { if i.mark == m { return .Some(i.image) } }; .None }
 

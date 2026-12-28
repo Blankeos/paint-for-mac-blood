@@ -88,13 +88,11 @@ pub fn App.refresh_icons(mut a: App, mut sh: ui.Window) -> bool needs { ui.Windo
     let changed = false
     if a.art.dark != .Some(a.look.dark) || a.art.px != a.px {
         for i in a.art.icons { sh.release_image(i.image) }
-        for id in [a.art.sign, a.art.wheel, a.art.checks] { if !id.is_none() { sh.release_image(id) } }
+        for id in [a.art.wheel, a.art.checks] { if !id.is_none() { sh.release_image(id) } }
         a.art.icons = []
         a.art.dark = .Some(a.look.dark)
         a.art.px = a.px
         let l = a.look.clone()
-        let n = (30.0 * a.px).to_u64()
-        a.art.sign = sh.upload_image(bytes_of_pixels(sign(n, l.dark, l.chrome).view_of()).view_of(), n, n)
         let n = (26.0 * a.px).to_u64()
         a.art.wheel = sh.upload_image(bytes_of_pixels(wheel(n, l.line, l.panel, l.panel).view_of()).view_of(), n, n)
         let (w, h) = ((50.0 * a.px).to_u64(), (38.0 * a.px).to_u64())

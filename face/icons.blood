@@ -183,49 +183,6 @@ pub fn inked(cover: Vec<u8>, ink: u32, under: u32) -> Vec<u32> {
     out
 }
 
-/// The app's sign at the top left: a tilted square that goes from one colour to another, with a brush on it. `n` pixels for 30 points.
-pub fn sign(n: u64, dark: bool, under: u32) -> Vec<u32> {
-    let k = n.to_f64() / 30.0
-    let (a, b) = if dark { (0x74d2ffu32, 0x4cc2ffu32) } else { (0x2aa8f2u32, 0x7c5cf0u32) }
-    let ink: u32 = if dark { 0x001a2e } else { 0xffffff }
-    let tilt = 0.0 - 3.0 * PI / 180.0
-    let brush = Icon.Brush.cover(96)
-    let out: Vec<u32> = []
-    for y in 0..n {
-        for x in 0..n {
-            let (sum, r, g, bl) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
-            let shade: f64 = 0.0
-            for s in 0..16u64 {
-                let px = (x.to_f64() + (s % 4).to_f64() / 4.0 + 0.125) / k - 15.0
-                let py = (y.to_f64() + (s / 4).to_f64() / 4.0 + 0.125) / k - 15.0
-                let p = spin(px, py, 0.0 - tilt)
-                let low = spin(px, py, 0.0 - tilt)
-                shade += (1.0 - (round_box(low.x, low.y - 1.0, 11.0, 6.0) + 1.0) / 2.0).max(0.0).min(1.0) * 0.16
-                if round_box(p.x, p.y, 10.85, 6.0) > 0.0 { continue }
-                let c = mixed(a, b, clamp_to((p.x + p.y + 22.0) / 44.0, 0.0, 1.0))
-                if dark && p.y < -10.0 { c = mixed(c, 0xffffff, 0.35) }
-                let (ix, iy) = ((p.x + 7.5) / 15.0 * 96.0, (p.y + 7.5) / 15.0 * 96.0)
-                if ix >= 0.0 && iy >= 0.0 && ix < 96.0 && iy < 96.0 { c = mixed(c, ink, brush[iy.to_u64() * 96 + ix.to_u64()].to_f64() / 255.0) }
-                sum += 1.0
-                r += ((c >> 16) & 255).to_f64()
-                g += ((c >> 8) & 255).to_f64()
-                bl += (c & 255).to_f64()
-            }
-            let ground = if dark { under } else { mixed(under, 0, shade / 16.0) }
-            let top = if sum > 0.0 { (round_up(r / sum).to_u32() << 16) | (round_up(g / sum).to_u32() << 8) | round_up(bl / sum).to_u32() } else { ground }
-            let c = mixed(ground, top, sum / 16.0)
-            out.push(if c == under { 0 } else { pixel_of(c) })
-        }
-    }
-    out
-}
-
-/// How far a point is outside a box with round corners, whose middle is at 0, 0.
-priv fn round_box(x: f64, y: f64, half: f64, r: f64) -> f64 {
-    let (dx, dy) = (x.abs() - half + r, y.abs() - half + r)
-    (dx.max(0.0) * dx.max(0.0) + dy.max(0.0) * dy.max(0.0)).sqrt() + dx.max(dy).min(0.0) - r
-}
-
 /// The wheel that opens the system's colours: `n` pixels for 26 points.
 pub fn wheel(n: u64, edge: u32, middle: u32, under: u32) -> Vec<u32> {
     let stops: [u32; 9] = [0xff3b30, 0xff9500, 0xffcc00, 0x34c759, 0x00c7be, 0x007aff, 0x5856d6, 0xaf52de, 0xff3b30]
