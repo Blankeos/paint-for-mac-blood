@@ -140,7 +140,9 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
     defer sh.close()
     let faces: [(u8, str, u8); 7] = [(REGULAR, "Selawik", 0), (HALF, "Selawik", 2), (BOLD, "Selawik", 3), (KEYS, "Courier New", 0), (SERIF, "Iowan Old Style", 0), (MONO, "Menlo", 0), (SERIF_ITALIC, "Georgia-BoldItalic", 3)]
     for (face, name, weight) in faces { let _ = sh.font(face, name, weight) }
-    if watching { Shell.own_board() } else { Shell.setup(start.w.to_f64(), start.h.to_f64()) }
+    // A script never touches what somebody copied.
+    if watching || start.script.len() > 0 { Shell.own_board() }
+    if !watching { Shell.setup(start.w.to_f64(), start.h.to_f64()) }
     defer Shell.drop_board()
     if start.open.len() > 0 { a.need(.Load { path: start.open.clone() }) }
     a.refocus()
@@ -240,7 +242,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
             if kind is .Idle && !(shown is .Idle) { sh.encode(scene, shown) }
             if watching { if !(shown is .Idle) { let _ = sh.present_offscreen(mut scene, shown, active) } }
             else if !(shown is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) { let _ = sh.present(mut scene, shown, active) }
-            if first && start.watch == "-" { std.sys.Stdio.write_out("first picture after ${(std.sys.Clock.now() - began) / 1000} µs\n") ?? () }
+            if first && (start.watch == "-" || !watching && start.script.len() > 0) { std.sys.Stdio.write_out("first picture after ${(std.sys.Clock.now() - began) / 1000} µs\n") ?? () }
             play.took(std.sys.Clock.now() - woke)
         }
         if !watching && touched {

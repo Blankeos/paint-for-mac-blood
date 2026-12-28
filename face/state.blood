@@ -490,7 +490,7 @@ priv fn App.key_in(mut a: App, key: ui.KeyIn, m: ui.Mods, repeat: bool) {
 }
 
 /// One key without a command: a tool, or one of the few others.
-priv fn App.letter(mut a: App, text: str, m: ui.Mods) {
+pub fn App.letter(mut a: App, text: str, m: ui.Mods) {
     if a.menu.is_some() || m.opt || text.len() != 1 { return }
     let c = std.text.ascii_upper_str(text).clone()
     if c == "?" || (m.shift && c == "/") { a.act(.Keys); return }

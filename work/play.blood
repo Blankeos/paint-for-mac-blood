@@ -57,7 +57,19 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
     let c: view Cue = s.script[p.cue]
     p.cue += 1
     match c.what {
-        "key" => { let (k, m) = key_of(c.with); scene.input(mut a, .Key { key: k, mods: m }) }
+        "key" => {
+            let (k, m) = key_of(c.with)
+            scene.input(mut a, .Key { key: k, mods: m })
+            if k is .Char { ch } { if m.shift && !m.cmd { let word = std.text.ascii_upper_str(c.with); a.letter(word[word.len() - 1..], m) } }
+        }
+        // The same by way of the system, in a real window.
+        "press" => { let (k, m) = key_of(c.with); let (ch, code) = pressed_of(k); Shell.press(ch, code, (if m.shift { 1u64 } else { 0 }) + (if m.ctrl { 2 } else { 0 }) + (if m.opt { 4 } else { 0 }) + (if m.cmd { 8 } else { 0 })) }
+        "touch" => {
+            let n: u64 = 0
+            let last = (0.0f32, 0.0f32)
+            for part in c.with.split(" ") { last = point(part); if n == 0 { Shell.hand(0, last.0.to_f64(), last.1.to_f64()); Shell.hand(1, last.0.to_f64(), last.1.to_f64()) } else { Shell.hand(2, last.0.to_f64(), last.1.to_f64()) }; n += 1 }
+            Shell.hand(3, last.0.to_f64(), last.1.to_f64())
+        }
         "type" => scene.input(mut a, .Commit { text: c.with.clone() })
         "move" => { let (x, y) = point(c.with); scene.input(mut a, .Move { x, y }) }
         "down" => { let (x, y) = point(c.with); scene.input(mut a, .Move { x, y }); scene.input(mut a, .Down { x, y }) }
@@ -101,6 +113,22 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
     }
     a.listen()
     true
+}
+
+/// The letter and the number the system has for a key of an American keyboard.
+priv fn pressed_of(k: ui.KeyIn) -> (u64, u64) {
+    match k {
+        .Enter => (13, 36), .Escape => (27, 53), .Backspace => (127, 51), .Delete => (0xf728, 117), .Tab => (9, 48), .Space => (32, 49)
+        .Left => (0xf702, 123), .Right => (0xf703, 124), .Down => (0xf701, 125), .Up => (0xf700, 126)
+        .Char { ch } => {
+            let row = "asdfhgzxcv bqweryt123465=97-80]ou[ip lj'k;\\,/nm."
+            let at: u64 = 0
+            while at < row.len() && row.byte(at).to_u32() != ch { at += 1 }
+            // The gaps in the row are a key that not every keyboard has, and Return.
+            (ch.to_u64(), at)
+        }
+        _ => (0, 0)
+    }
 }
 
 priv fn hold(mut sh: ui.Window, mut a: App, mut scene: ui.Scene<Msg>, at: str, mods: u32) needs { ui.WindowHost, std.sys.Clock } {
