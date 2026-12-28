@@ -1,0 +1,293 @@
+/// The dialogs: a new canvas, another size, the keys, and whether a picture may be replaced.
+namespace paint
+
+/// What a dialog looks like: `w` by `h`, with everything at a place of its own.
+priv fn sheet_box(mut v: ui.View<Msg>, a: App, w: f32, h: f32, body: (mut ui.View<Msg>) -> ()) {
+    let l: view Look = a.look
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(0), if l.dark { 0.27 } else { 0.12 })), overlay: true, blocks_input: true, frost: 0.12, fade_enter: !a.calm })
+    v.stack("sheet", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        let (x, y) = (((a.w - w) / 2.0).max(0.0), ((a.h - h) / 2.0).max(0.0))
+        v.rect("away", ui.Box { w: .Fill, h: .Fill })
+        v.on_input { move e => if e.kind is .Down { .. } && (e.x < x || e.y < y || e.x > x + w || e.y > y + h) { .Send(.Tap(.Close)) } else { .Pass } }
+        v.stack("at", at_box(x, y)) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(hue(l.panel)), border_w: 1.0, border: .Some(hue(l.edge)), radius: 8.0, shadow_blur: if l.dark { 40.0 } else { 32.0 }, shadow_dy: if l.dark { 14.0 } else { 12.0 }, shadow_alpha: if l.dark { 0.55 } else { 0.2 }, clip_children: a.sheet == .Keys })
+            v.stack("box", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style }) { mut v => body(mut v) }
+            v.describe_dialog()
+        }
+    }
+}
+
+/// Something in a dialog that can take the keys.
+pub fn sheet_id(part: str) -> ui.Id { ui.key("root").child("sheet").child("at").child("box").child(part).child(if part == "wide" { "it" } else { "press" }) }
+
+pub fn draw_sheet(mut v: ui.View<Msg>, a: App) {
+    match a.sheet {
+        .New => draw_form(mut v, a, true)
+        .Resize => draw_form(mut v, a, false)
+        .Keys => draw_keys_sheet(mut v, a)
+        .Sure { why } => draw_sure(mut v, a, why)
+        .None => {}
+    }
+}
+
+/// A button with words at the bottom of a dialog.
+priv fn answer(mut v: ui.View<Msg>, l: Look, key: str, label: str, x: f32, y: f32, w: f32, main: bool, off: bool, tap: Tap) {
+    v.stack(key, at_box(x, y)) { mut v =>
+        let (bg, hot, held, edge, ink) = if main { if off { (0xd7b2a3u32, 0xd7b2a3u32, 0xd7b2a3u32, l.accent, 0xfff9f5u32) } else { (l.accent, l.lit, l.lit, l.accent, l.on_accent) } } else { (l.field, l.hover, l.press, l.line, l.ink) }
+        v.button_box("press", label, .Fixed { pt: w }, .Fixed { pt: 36.0 }, v.style(ui.Style { bg: .Some(hue(bg)), hover_bg: .Some(hue(hot)), pressed_bg: .Some(hue(held)), border_w: 1.0, border: .Some(hue(edge)), color: .Some(hue(ink)), hover_color: .Some(hue(ink)), pressed_color: .Some(hue(ink)), radius: 4.0, font: ui.Font.aligned(12.0, REGULAR, .Center), pad: ui.Insets.zero() }), if off { .None } else { .Tap(tap) })
+    }
+}
+
+priv fn sheet_close(mut v: ui.View<Msg>, a: App, x: f32) {
+    let l: view Look = a.look
+    v.stack("close", at_box(x, 17.0)) { mut v =>
+        let id = v.scope_id().child("press")
+        let hot = v.is_hovered(id)
+        v.button_box("press", "Close", .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, v.style(ui.Style { hover_bg: .Some(hue(l.hover)), pressed_bg: .Some(hue(l.press)), radius: 4.0, ..quiet() }), .Tap(.Close))
+        draw_icon(mut v, a, "icon", 5.0, 5.0, close_mark(l, hot), 1.0)
+    }
+}
+
+priv fn close_mark(l: Look, hot: bool) -> Mark { Mark { icon: .Close, side: 18.0, ink: if hot { l.ink } else { l.soft }, under: if hot { l.hover } else { l.panel } } }
+priv const WARN: u32 = 0x8f3217
+
+/// The icons of the dialog that is open.
+pub fn App.sheet_marks(a: App) -> Vec<Mark> {
+    let l: view Look = a.look
+    match a.sheet {
+        .New | .Resize => [close_mark(l, false), close_mark(l, true), Mark { icon: .Swap, side: 18.0, ink: l.dim, under: 0xf4efe7 }, Mark { icon: .Swap, side: 18.0, ink: l.ink, under: l.hover }, Mark { icon: .Alert, side: 15.0, ink: l.bad, under: l.panel }, Mark { icon: .Alert, side: 15.0, ink: WARN, under: l.tint }, Mark { icon: .Info, side: 15.0, ink: l.faint, under: l.panel }]
+        .Keys => [close_mark(l, false), close_mark(l, true)]
+        .Sure { .. } => [Mark { icon: .Image, side: 22.0, ink: l.strong, under: l.tint }]
+        .None => []
+    }
+}
+
+// ---- Size
+
+/// How tall the notes under the fields end up, from the top of the dialog.
+priv struct Rows { note: f32, warn: f32, buttons: f32, tall: f32 }
+
+priv fn draw_form(mut v: ui.View<Msg>, a: App, new: bool) {
+    let l: view Look = a.look
+    let f: view Form = a.form
+    let fault = f.fault()
+    let more: f32 = if fault.len() > 0 { 1.05 } else { 0.0 }
+    let warns = new && a.c.doc.dirty()
+    let r = if new { let note: f32 = 286.92; let after = note + 15.75 + more + 14.0; let b = if warns { after + 37.39 + 26.0 } else { after + 12.0 }; Rows { note, warn: after, buttons: b, tall: b + 51.0 } } else { Rows { note: 375.17, warn: 0.0, buttons: 416.92 + more, tall: 467.92 + more } }
+    sheet_box(mut v, a, 504.0, r.tall) { mut v =>
+        let (soft, faint, ink) = (hue(l.soft), hue(l.faint), hue(l.ink))
+        let _ = v.paint_text(if new { "Start a fresh canvas" } else { "Resize canvas" }, ui.PaintText { at: ui.Rect.new(19.0, 20.2, 400.0, 21.6), color: ink, font: ui.Font { letter_spacing: -0.18, ..type_of(18.0, HALF) } })
+        for (name, x) in [("Width", 19.0f32), ("Height", 279.0)] {
+            write(mut v, x, 57.0, 15.4, name, 11.0, HALF, soft)
+            round(mut v, x, 78.39, 206.0, 42.0, 11.0, hue(l.field), hue(l.line))
+            write(mut v, x + 181.0, 91.34, 16.1, "px", 11.5, REGULAR, faint)
+        }
+        write(mut v, 19.0, 134.39, 15.4, "Presets", 11.0, HALF, soft)
+        write(mut v, 19.0, 198.78, 15.4, if new { "Background" } else { "Anchor artwork" }, 11.0, HALF, soft)
+        if new {
+            round(mut v, 19.0, 221.17, 466.0, 28.0, 3.0, hue(l.field), hue(l.line))
+            write(mut v, 19.0, 257.17, 15.75, "Transparent canvases export as PNGs with an alpha channel.", 10.5, REGULAR, faint)
+        } else {
+            round(mut v, 19.0, 221.17, 116.0, 116.0, 12.0, hue(0xf0ebe2), hue(0xe5ded2))
+            let y: f32 = 252.17
+            for s in lines_of(mut v, "Existing artwork stays pinned to the highlighted point as the canvas grows or shrinks. New space takes the current background.", 12.0, REGULAR, 336.0) { write(mut v, 149.0, y, 18.0, s, 12.0, REGULAR, hue(l.dim)); y += 18.0 }
+            write(mut v, 41.0, 345.17, 15.75, "Shrinking crops the edges outside the anchor. You can undo with ⌘Z.", 10.5, REGULAR, hue(l.dim))
+        }
+        if fault.len() > 0 { write(mut v, 40.0, r.note, 16.8, fault, 12.0, HALF, hue(l.bad)) } else { write(mut v, 19.0, r.note, 15.75, "Up to 3,000 px per side and 6 megapixels.", 10.5, REGULAR, faint) }
+        if warns {
+            round(mut v, 19.0, r.warn, 466.0, 37.39, 10.0, hue(l.tint), hue(l.tint))
+            write(mut v, 53.0, r.warn + 10.0, 17.4, "Your current canvas will be replaced. Export it first if you want to keep it.", 12.0, HALF, hue(WARN))
+        }
+        // The fields.
+        let look = v.style(ui.Style { bg: .Some(hue(l.field)), border_w: 1.0, border: .Some(hue(l.line)), hover_border: .Some(hue(l.line)), pressed_border: .Some(hue(l.accent)), radius: 4.0, font: type_of(12.0, BOLD), color: .Some(ink), pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 0.0 } })
+        for second in [false, true] {
+            v.stack(if second { "tall" } else { "wide" }, at_box(if second { 292.0 } else { 32.0 }, 84.39)) { mut v =>
+                v.field("it", if second { "Height" } else { "Width" }, if second { f.h } else { f.w }, ui.FieldSpec { w: .Fixed { pt: 164.0 }, h: .Fixed { pt: 30.0 }, style: look }) { move s => if second { .Tall(s) } else { .Wide(s) } }
+                v.on_key(.Enter, ui.Mods {}, .Tap(.Submit))
+            }
+        }
+        v.stack("swap", at_box(235.0, 82.39)) { mut v =>
+            let hot = v.is_hovered(v.scope_id().child("press"))
+            v.button_box("press", "Swap width and height", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, v.style(ui.Style { font: type_of(0.0, REGULAR), bg: .Some(hue(0xf4efe7)), hover_bg: .Some(hue(l.hover)), pressed_bg: .Some(hue(l.press)), border_w: 1.0, border: .Some(hue(l.line)), radius: 4.0, pad: ui.Insets.zero() }), .Tap(.SwapSize))
+            draw_icon(mut v, a, "icon", 8.0, 8.0, if hot { Mark { icon: .Swap, side: 18.0, ink: l.ink, under: l.hover } } else { Mark { icon: .Swap, side: 18.0, ink: l.dim, under: 0xf4efe7 } }, 1.0)
+        }
+        let x: f32 = 19.0
+        for i in 0..PRESETS.len() {
+            let (pw, ph) = PRESETS[i]
+            let on = f.w == "${pw}" && f.h == "${ph}"
+            let w = [70.92f32, 77.11, 77.11, 83.3, 83.3][i]
+            v.stack_at("preset", i, at_box(x, 156.78)) { mut v =>
+                let words = hue(if on { l.accent } else { l.ink })
+                v.button_box("press", "${pw} × ${ph}", .Fixed { pt: w }, .Fixed { pt: 28.0 }, v.style(ui.Style { bg: .Some(hue(if on { l.tint } else { l.field })), hover_bg: .Some(hue(if on { l.tint } else { l.hover })), pressed_bg: .Some(hue(if on { l.tint } else { l.press })), border_w: 1.0, border: .Some(hue(if on { l.accent } else { l.line })), color: .Some(words), hover_color: .Some(words), pressed_color: .Some(words), radius: 4.0, font: ui.Font.aligned(11.0, HALF, .Center), pad: ui.Insets.zero() }), .Tap(.Preset(i)))
+            }
+            x += w + 5.0
+        }
+        if new { draw_ground_choice(mut v, a) } else { draw_anchor(mut v, a) }
+        if fault.len() > 0 { draw_icon(mut v, a, "wrong", 19.0, r.note + 1.0, Mark { icon: .Alert, side: 15.0, ink: l.bad, under: l.panel }, 1.0) }
+        if warns { draw_icon(mut v, a, "warns", 30.0, r.warn + 11.0, Mark { icon: .Alert, side: 15.0, ink: WARN, under: l.tint }, 1.0) }
+        if !new { draw_icon(mut v, a, "crops", 19.0, 346.17, Mark { icon: .Info, side: 15.0, ink: l.faint, under: l.panel }, 1.0) }
+        let main: f32 = if new { 103.0 } else { 101.83 }
+        answer(mut v, l, "no", "Cancel", 485.0 - main - 8.0 - 65.06, r.buttons, 65.06, false, false, .Close)
+        answer(mut v, l, "yes", if new { "Create canvas" } else { "Resize canvas" }, 485.0 - main, r.buttons, main, true, fault.len() > 0, .Submit)
+        sheet_close(mut v, a, 457.0)
+    }
+}
+
+priv fn draw_ground_choice(mut v: ui.View<Msg>, a: App) {
+    let l: view Look = a.look
+    for i in 0..2u64 {
+        let white = i == 0
+        let on = a.form.white == white
+        let (x, w) = if white { (20.0f32, 232.5f32) } else { (252.5f32, 231.5f32) }
+        v.stack_at("ground", i, at_box(x, 222.17)) { mut v =>
+            let ink = hue(if on { l.on_accent } else { l.soft })
+            let over = hue(if on { l.accent } else { l.hover })
+            // The words start after the little square, and the two sit in the middle together.
+            let label = if white { "White paper" } else { "Transparent" }
+            let lead = (w - v.measure_text(label, type_of(11.0, HALF)) - 21.0) / 2.0
+            v.button_box("press", label, .Fixed { pt: w }, .Fixed { pt: 26.0 }, v.style(ui.Style { bg: .Some(hue(if on { l.accent } else { l.field })), hover_bg: .Some(over), pressed_bg: .Some(over), color: .Some(ink), hover_color: .Some(ink), pressed_color: .Some(ink), font: type_of(11.0, HALF), pad: ui.Insets { left: lead + 21.0, top: 0.0, right: 0.0, bottom: 0.0 } }), .Tap(.White(white)))
+            v.describe_radio(on)
+            v.stack("marks", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 26.0 } }) { mut v =>
+                if on { let d = hue(if l.dark { 0x141414 } else { 0xd0d0d0 }); block(mut v, 0.0, 0.0, w, 1.0, d); block(mut v, 0.0, 0.0, 1.0, 26.0, d) }
+                if white { block(mut v, w - 1.0, 0.0, 1.0, 26.0, hue(l.line)) }
+                round(mut v, lead, 6.0, 14.0, 14.0, 4.0, hue(l.field), hue(l.line))
+                if !white { for (cx, cy) in [(1.0f32, 1.0f32), (7.0, 7.0)] { block(mut v, lead + cx, 6.0 + cy, 6.0, 6.0, hue(if l.dark { 0x4a4a4a } else { 0xd8d8d8 })) } }
+                v.decorative()
+            }
+        }
+    }
+}
+
+priv const CORNERS: [str; 9] = ["Top left", "Top center", "Top right", "Middle left", "Center", "Middle right", "Bottom left", "Bottom center", "Bottom right"]
+
+priv fn draw_anchor(mut v: ui.View<Msg>, a: App) {
+    let l: view Look = a.look
+    for i in 0..9u64 {
+        let (x, y) = (i % 3, i / 3)
+        let on = a.form.ax == x && a.form.ay == y
+        v.stack_at("anchor", i, at_box(27.0 + x.to_f32() * 35.0, 229.17 + y.to_f32() * 35.0)) { mut v =>
+            v.button_box("press", CORNERS[i], .Fixed { pt: 30.0 }, .Fixed { pt: 30.0 }, v.style(ui.Style { font: type_of(0.0, REGULAR), bg: .Some(hue(if on { l.tint } else { l.field })), hover_bg: .Some(hue(if on { l.tint } else { l.hover })), pressed_bg: .Some(hue(l.tint)), border_w: 1.0, border: .Some(hue(if on { l.accent } else { l.line })), radius: 4.0, pad: ui.Insets.zero() }), .Tap(.Anchor { x, y }))
+            v.describe_radio(on)
+            // From one cell to the next, and around at the ends.
+            v.on_key(.Left, ui.Mods {}, .Tap(.AnchorBy { x: 2, y: 0 }))
+            v.on_key(.Right, ui.Mods {}, .Tap(.AnchorBy { x: 1, y: 0 }))
+            v.on_key(.Up, ui.Mods {}, .Tap(.AnchorBy { x: 0, y: 2 }))
+            v.on_key(.Down, ui.Mods {}, .Tap(.AnchorBy { x: 0, y: 1 }))
+            v.on_key(.Home, ui.Mods {}, .Tap(.Anchor { x: 0, y: 0 }))
+            v.on_key(.End, ui.Mods {}, .Tap(.Anchor { x: 2, y: 2 }))
+            v.stack("dot", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 } }) { mut v =>
+                if on { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(10.0, 10.0, 10.0, 10.0), fill: wash(l.tint, 0xff8f66, 0.25), radius: 5.0 }) }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(12.0, 12.0, 6.0, 6.0), fill: hue(if on { 0xff8f66 } else { 0xcfc6b8 }), radius: 3.0 })
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// `text` in lines of at most `width` points.
+pub fn lines_of(mut v: ui.View<Msg>, text: str, size: f32, face: u8, width: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let next = if line.len() == 0 { "${word}" } else { "${line} ${word}" }
+        if line.len() > 0 && v.measure_text(next, type_of(size, face)) > width { out.push(line); line = "${word}" } else { line = next }
+    }
+    out.push(line)
+    out
+}
+
+// ---- Replacing
+
+priv fn draw_sure(mut v: ui.View<Msg>, a: App, why: Why) {
+    let l: view Look = a.look
+    let (title, what, yes): (str, str, str) = match why {
+        .Open => ("Replace this canvas?", "Opening", "Choose image")
+        .Paste => ("Paste as a new canvas?", "Pasting", "Paste image")
+        .Drop => ("Open this image as a new canvas?", "Dropping", "Open image")
+    }
+    sheet_box(mut v, a, 424.0, 210.8) { mut v =>
+        round(mut v, 19.0, 17.0, 46.0, 46.0, 13.0, hue(l.tint), hue(l.tint))
+        let _ = v.paint_text(title, ui.PaintText { at: ui.Rect.new(19.0, 75.0, 400.0, 22.8), color: hue(l.ink), font: ui.Font { letter_spacing: -0.38, ..type_of(19.0, BOLD) } })
+        let y: f32 = 105.8
+        for s in lines_of(mut v, "${what} an image starts a fresh canvas and replaces your current artwork. Export it first if you want to keep it.", 12.0, REGULAR, 386.0) { write(mut v, 19.0, y, 18.0, s, 12.0, REGULAR, hue(l.soft)); y += 18.0 }
+        draw_icon(mut v, a, "icon", 31.0, 29.0, Mark { icon: .Image, side: 22.0, ink: l.strong, under: l.tint }, 1.0)
+        let wide = v.measure_text(yes, type_of(12.0, REGULAR)) + 32.0
+        answer(mut v, l, "no", "Keep painting", 405.0 - wide - 8.0 - 103.55, 159.8, 103.55, false, false, .Close)
+        answer(mut v, l, "yes", yes, 405.0 - wide, 159.8, wide, true, false, .Submit)
+    }
+}
+
+// ---- Keys
+
+/// The keys of the app: a name, and the keys with a space between.
+priv const KEY_TITLES: [str; 5] = ["Tools", "Edit & selection", "Transform & image", "Layers", "Canvas & view"]
+
+priv fn keys_of(g: u64) -> Vec<(str, str)> {
+    match g {
+        0 => [("Select", "V"), ("Pan", "H"), ("Pencil", "P"), ("Brush", "B"), ("Eraser", "E"), ("Line", "L"), ("Rectangle", "R"), ("Ellipse", "O"), ("Fill", "G"), ("Eyedropper", "I"), ("Text", "T"), ("Decrease brush size", "["), ("Increase brush size", "]"), ("Swap Color 1 and Color 2", "X")]
+        1 => [("Undo", "⌘ Z"), ("Redo", "⌘ ⇧ Z"), ("Copy selection or canvas", "⌘ C"), ("Cut selection", "⌘ X"), ("Paste image as new canvas", "⌘ V"), ("Select the whole canvas", "⌘ A"), ("Apply selection or transform", "Enter"), ("Commit text", "⌘ Enter"), ("Cancel selection, transform, or text", "Esc"), ("Clear selected pixels", "⌫"), ("Pick color with any paint tool", "⌥ click"), ("Paint with Color 2", "Right-click drag")]
+        2 => [("Move selection (hold ⌥ to duplicate)", "Drag inside"), ("Scale selection; corners keep proportions", "Handles"), ("Scale freely (no ratio lock)", "⇧ handle"), ("Rotate around center; ⇧ snaps 15°", "Top_handle"), ("Nudge selection 1 px (⇧+arrows: 10 px)", "Arrows"), ("Apply transform (also double-click or ⌘D)", "Enter"), ("Cancel transform and restore pixels", "Esc"), ("Free transform active layer or selection", "⇧ T"), ("Crop to selection", "⌘ ⇧ X"), ("Rotate 90° / flip: selection if any, else whole image", "Transform_group")]
+        3 => [("Rename a layer", "Double-click"), ("Rename the focused layer", "F2"), ("Move through layers in the panel", "↑ ↓")]
+        _ => [("New canvas", "⌘ N"), ("Open image", "⌘ O"), ("Export PNG", "⌘ S"), ("Zoom in", "⌘ +"), ("Zoom out", "⌘ −"), ("Fit canvas to window", "⌘ 0"), ("Zoom to 100%", "⌘ 1"), ("Zoom in / out without modifier", "+ −"), ("Toggle light / dark mode", "Shift D"), ("Pan the canvas", "Space drag"), ("Zoom at the pointer", "⌘ scroll"), ("Snap shapes and lines", "Shift drag")]
+    }
+}
+
+priv fn draw_keys_sheet(mut v: ui.View<Msg>, a: App) {
+    let l: view Look = a.look
+    let tall = (a.h - 32.0).min(1147.0)
+    sheet_box(mut v, a, 660.0, tall) { mut v =>
+        v.scroll("all", ui.Box { w: .Fixed { pt: 658.0 }, h: .Fixed { pt: tall - 2.0 } }) { mut v =>
+            v.stack("page", ui.Box { w: .Fixed { pt: 658.0 }, h: .Fixed { pt: 1145.0 } }) { mut v =>
+                let _ = v.paint_text("Keyboard shortcuts", ui.PaintText { at: ui.Rect.new(18.0, 19.2, 400.0, 21.6), color: hue(l.ink), font: ui.Font { letter_spacing: -0.18, ..type_of(18.0, HALF) } })
+                key_group(mut v, a, 0, 18.0, 56.0, 273.63)
+                key_group(mut v, a, 1, 311.63, 56.0, 328.36)
+                key_group(mut v, a, 2, 18.0, 525.39, 273.63)
+                key_group(mut v, a, 3, 311.63, 525.39, 328.36)
+                key_group(mut v, a, 4, 18.0, 892.34, 621.98)
+                write(mut v, 18.0, 1113.73, 15.75, "On a Mac, ⌘ is the Command key and ⇧ is Shift. Single-key shortcuts pause while you are typing in a field.", 10.5, REGULAR, hue(l.faint))
+                sheet_close(mut v, a, 612.0)
+            }
+        }
+    }
+}
+
+priv fn key_group(mut v: ui.View<Msg>, a: App, g: u64, x: f32, y: f32, w: f32) {
+    let l: view Look = a.look
+    let rows = keys_of(g)
+    write(mut v, x, y, 15.4, std.text.ascii_upper_str(KEY_TITLES[g]), 11.0, HALF, hue(l.ink))
+    let at = y + 23.39
+    for i in 0..rows.len() {
+        // The last group runs in two columns.
+        let half = (w - 20.0) / 2.0
+        let wide = if g == 4 { half } else { w }
+        let left = if g == 4 && i % 2 == 1 { x + half + 20.0 } else { x }
+        let (name, keys) = rows[i].clone()
+        // The keys first, from the right.
+        let end = left + wide
+        let parts: Vec<str> = []
+        for k in keys.split(" ") { parts.push("${k}".replace("_", " ")) }
+        let all: f32 = -3.0
+        for k in parts { all += key_wide(mut v, k) + 3.0 }
+        let lines = lines_of(mut v, name, 11.0, REGULAR, wide - all - 12.0)
+        let h = 27.0 + (lines.len() - 1).to_f32() * 15.4
+        let px = end - all
+        for k in parts {
+            let kw = key_wide(mut v, k)
+            let ky = at + (h - 1.0 - 20.0) / 2.0
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(px, ky, kw, 20.0), fill: hue(l.line), radius: 3.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(px + 1.0, ky + 1.0, kw - 2.0, 17.0), fill: hue(l.chrome), radius: 2.0 })
+            write_mid(mut v, px + kw / 2.0, ky + 4.0, 10.5, k, 10.5, KEYS, hue(l.soft))
+            px += kw + 3.0
+        }
+        let ty = at + (h - 1.0 - lines.len().to_f32() * 15.4) / 2.0
+        for s in lines { write(mut v, left, ty, 15.4, s, 11.0, REGULAR, hue(l.soft)); ty += 15.4 }
+        block(mut v, left, at + h - 1.0, wide, 1.0, hue(l.soft_edge))
+        if g != 4 || i % 2 == 1 { at += h + 4.0 }
+    }
+}
+
+priv fn key_wide(mut v: ui.View<Msg>, k: str) -> f32 {
+    let text = v.measure_text(k, type_of(10.5, KEYS))
+    // Only a word gets more room at its sides.
+    if after(k, 0) < k.len() && k != "Enter" { text + 16.0 } else { (text + 10.0).max(20.0) }
+}
