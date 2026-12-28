@@ -74,8 +74,13 @@ pub fn App.refresh_thumbs(mut a: App, mut sh: ui.Window) -> bool needs { ui.Wind
     changed
 }
 
+priv fn Mark.pixels(m: Mark, px: f64) -> Vec<u8> {
+    let n = round_up(m.side.to_f64() * px).to_u64()
+    bytes_of_pixels(inked(if m.turn == 0 { m.icon.cover(n) } else { turned(m.icon.cover(n * 4), n, m.turn.to_f64() * PI / 180.0) }, m.ink, m.under).view_of())
+}
+
 /// Everything that is drawn from shapes, for the theme and the screen the window is on. True when something was missing.
-pub fn App.refresh_icons(mut a: App, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+pub fn App.refresh_icons(mut a: App, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.tasks.Tasks } {
     let changed = false
     if a.art.dark != .Some(a.look.dark) || a.art.px != a.px {
         for i in a.art.icons { sh.release_image(i.image) }
@@ -106,10 +111,13 @@ pub fn App.refresh_icons(mut a: App, mut sh: ui.Window) -> bool needs { ui.Windo
     if a.art.icons.len() > 130 { let keep: Vec<Inked> = []; for i in move std.mem.take(mut a.art.icons) { if want.contains(i.mark) { keep.push(i) } else { sh.release_image(i.image) } }; a.art.icons = keep }
     let new: Vec<Mark> = []
     for m in want { if a.art.find(m).is_none() && !new.contains(m) { new.push(m) } }
-    for m in new {
-        let n = round_up(m.side.to_f64() * a.px).to_u64()
-        let px = inked(if m.turn == 0 { m.icon.cover(n) } else { turned(m.icon.cover(n * 4), n, m.turn.to_f64() * PI / 180.0) }, m.ink, m.under)
-        a.art.icons.push(Inked { mark: m, image: sh.upload_image(bytes_of_pixels(px.view_of()).view_of(), n, n) })
+    let px = a.px
+    let made = std.tasks.par_map(new.view_of(), { m => m.pixels(px) })
+    let i: u64 = 0
+    for p in move made {
+        let n = round_up(new[i].side.to_f64() * px).to_u64()
+        a.art.icons.push(Inked { mark: new[i], image: sh.upload_image(p.view_of(), n, n) })
+        i += 1
         changed = true
     }
     changed
