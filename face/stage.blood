@@ -1,0 +1,269 @@
+/// Draws the picture on its desk, with everything that lies on it while it is being worked on.
+namespace paint
+
+/// Something `w` by `h` with its corner at `x`, `y`, which may be left of the room it is in, or above it.
+priv fn placed(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: (mut ui.View<Msg>) -> ()) {
+    if x + w <= 0.0 || y + h <= 0.0 { return }
+    v.row(key, ui.Box { w: .Fixed { pt: x + w }, h: .Fixed { pt: y + h }, align: .End }) { mut v =>
+        v.col("x", ui.Box { w: .Fixed { pt: x + w }, h: .Fixed { pt: h }, align: .End }) { mut v =>
+            v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => body(mut v) }
+        }
+    }
+}
+
+pub fn draw_stage(mut v: ui.View<Msg>, a: App) {
+    let r = a.stage()
+    v.stack("table", at_box(0.0, HEAD)) { mut v =>
+        v.stack("stage", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            draw_paper(mut v, a)
+            draw_draft(mut v, a)
+            draw_box(mut v, a)
+            draw_brush(mut v, a)
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Key { key, .. } => if a.wants(key, e.mods) { .Send(.Stage(e)) } else { .Pass }
+                .Focus | .Mods => .Pass
+                _ => .Send(.Stage(e))
+            }
+        }
+        if a.over { draw_drop(mut v, a, r) }
+        if a.toast.text.len() > 0 { draw_toast(mut v, a, r) }
+    }
+}
+
+priv fn draw_paper(mut v: ui.View<Msg>, a: App) {
+    let c: view Canvas = a.c
+    let (x, y) = (c.pan_x.to_f32(), c.pan_y.to_f32())
+    let (w, h) = ((c.doc.w.to_f64() * c.zoom).to_f32(), (c.doc.h.to_f64() * c.zoom).to_f32())
+    // The shadow, and a thin line around the paper. Both only show outside it.
+    if x + w > -30.0 && y + h > -30.0 {
+        let m: f32 = 0.5
+        placed(mut v, "shade", x - m, y - m, w + m * 2.0, h + m * 2.0) { mut v =>
+            v.rect("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(wash(a.look.desk, 0, 0.27)), shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.22 }) })
+        }
+    }
+    let b: view Board = a.art.board
+    if b.k <= 0.0 || a.px <= 0.0 { return }
+    let side = (TILE.to_f64() / a.px).to_f32()
+    // The picture may already be bigger or smaller than its tiles, for one frame.
+    let grow = (c.zoom * a.px / b.k).to_f32()
+    for at in b.tiles.keys() {
+        let Some(t) = b.tiles.get_view(at) else { continue }
+        let (tx, ty) = (x + at.0.to_f32() * side * grow, y + at.1.to_f32() * side * grow)
+        let (tw, th) = ((t.w.to_f64() / a.px).to_f32() * grow, (t.h.to_f64() / a.px).to_f32() * grow)
+        placed(mut v, "tile-${at.0}-${at.1}", tx, ty, tw, th) { mut v =>
+            if t.flat is .Some(c) { v.rect("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(rgb_of(c))) }) }) }
+            else if !t.image.is_none() { v.image("it", ui.Size { w: tw, h: th }, t.image) }
+        }
+    }
+}
+
+/// A dashed line between two points.
+priv fn dashes(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, wide: f32, step: f32, duty: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.StrokeStyle { width: wide, ink, dash_period: step, dash_duty: duty })
+}
+
+// ---- What is picked
+
+priv const ROOM: f32 = 44.0
+
+priv fn draw_box(mut v: ui.View<Msg>, a: App) {
+    let c: view Canvas = a.c
+    let Some(t) = c.box() else { return }
+    let l: view Look = a.look
+    let m = c.to_view(Pt { x: t.cx, y: t.cy })
+    let (w, h) = ((t.w * c.zoom).max(1.0).to_f32(), (t.h * c.zoom).max(1.0).to_f32())
+    let (x, y) = (m.x.to_f32() - w / 2.0, m.y.to_f32() - h / 2.0)
+    let accent = hue(l.accent)
+    let drawing = c.mode is .Marquee { .. }
+    let held = c.mode is .Drag { .. }
+    let at = if held || a.c.pointer.is_none() { Grip.None } else { c.grip(c.pointer_view) }
+    placed(mut v, "box", x - ROOM, y - ROOM, w + ROOM * 2.0, h + ROOM * 2.0) { mut v =>
+        v.stack("turned", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { rotation: degrees(t.angle).to_f32() }) }) { mut v =>
+            let (x0, y0, x1, y1) = (ROOM, ROOM, ROOM + w, ROOM + h)
+            if c.lifted.is_some() {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 - 1.0, y0 - 1.0, w + 2.0, h + 2.0), fill: ui.Color.clear(), border_w: 1.0, border_color: ui.Color.with_alpha(hue(l.panel), 0.78) })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0, y0, w, h), fill: ui.Color.clear(), border_w: 1.0, border_color: accent })
+            }
+            if c.lifted.is_none() {
+                v.canvas_static("edge", ui.Size { w: w + ROOM * 2.0, h: h + ROOM * 2.0 }) { mut c =>
+                    dashes(mut c, x0, y0 + 0.5, x1, y0 + 0.5, 1.0, 4.0, 0.62, accent)
+                    dashes(mut c, x0, y1 - 0.5, x1, y1 - 0.5, 1.0, 4.0, 0.62, accent)
+                    dashes(mut c, x0 + 0.5, y0, x0 + 0.5, y1, 1.0, 4.0, 0.62, accent)
+                    dashes(mut c, x1 - 0.5, y0, x1 - 0.5, y1, 1.0, 4.0, 0.62, accent)
+                }
+            }
+            if !drawing {
+                v.stack("stem", at_box(x0 + w / 2.0 - 0.75, y0 - 13.0)) { mut v => v.rect("it", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style { bg: .Some(accent) }) }) }
+                for i in 0..8u64 {
+                    let k = HANDLES[i]
+                    let (sx, sy) = k.pull()
+                    let hot = at == Grip.Side { handle: k }
+                    let r: f32 = if hot { 6.16 } else { 5.5 }
+                    let (mx, my) = (x0 + w / 2.0 + sx.to_f32() * (w / 2.0), y0 + h / 2.0 + sy.to_f32() * (h / 2.0))
+                    v.stack_at("handle", i, at_box(mx - r, my - r)) { mut v =>
+                        v.rect("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(ui.Style { bg: .Some(hue(if hot { l.tint } else { l.panel })), border_w: 1.5, border: .Some(accent), radius: 2.0, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.28 }) })
+                    }
+                }
+                let hot = at == Grip.Turn
+                let r: f32 = if hot { 11.88 } else { 11.0 }
+                let under = if hot { l.strong } else { l.accent }
+                v.stack("turner", at_box(x0 + w / 2.0 - r, y0 - 23.0 - r)) { mut v =>
+                    v.stack("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(ui.Style { bg: .Some(hue(under)), border_w: 1.5, border: .Some(hue(l.panel)), radius: r, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.34 }) }) { mut v =>
+                        draw_icon(mut v, a, "icon", r - 6.5 - 1.5, r - 6.5 - 1.5, Mark { icon: .RotateCw, side: 13.0, ink: l.on_accent, under: l.accent }, 1.0)
+                    }
+                }
+            }
+        }
+    }
+    v.decorative()
+    let label = c.label()
+    if label.len() == 0 { return }
+    let b = t.bounds()
+    let low = c.to_view(Pt { x: b.x + b.w / 2.0, y: b.y + b.h })
+    let wide = v.measure_text(label, type_of(11.5, HALF)) + 18.0
+    placed(mut v, "says", low.x.to_f32() - wide / 2.0, low.y.to_f32() + 16.0, wide, 23.0) { mut v =>
+        let ink = if l.dark { 0x1a1a1au32 } else { l.panel }
+        v.stack("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(if l.dark { 0xf3f3f3 } else { l.ink }), 0.94)), radius: 11.5, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.24 }) }) { mut v =>
+            let _ = v.paint_text(label, ui.PaintText { at: ui.Rect.new(9.0, 4.0, 400.0, 15.0), color: hue(ink), font: ui.Font { tabular_digits: true, ..type_of(11.5, HALF) } })
+        }
+    }
+    v.decorative()
+}
+
+// ---- The brush
+
+/// A ring of radius `r` around `mid`.
+priv fn hoop(mut v: ui.View<Msg>, mid: f32, r: f32, wide: f32, ink: ui.Color) { let q = r + wide / 2.0; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - q, mid - q, q * 2.0, q * 2.0), fill: ui.Color.clear(), radius: q, border_w: wide, border_color: ink }) }
+
+priv fn draw_brush(mut v: ui.View<Msg>, a: App) {
+    let c: view Canvas = a.c
+    if !(c.pointer_kind() is .Nothing) && !(c.mode is .Stroke { .. }) { return }
+    if c.pointer.is_none() { return }
+    let r = (c.size * c.zoom / 2.0).max(2.5).to_f32()
+    let (x, y) = (c.pointer_view.x.to_f32(), c.pointer_view.y.to_f32())
+    let rubs = c.tool == .Eraser
+    let m: f32 = 3.0
+    let fill = if rubs { ui.Color.with_alpha(hue(0xffffff), 0.55) } else { ui.Color.with_alpha(hue(if c.mode is .Stroke { .. } { c.inked } else { c.color }), 0.22) }
+    placed(mut v, "brush", x - r - m, y - r - m, (r + m) * 2.0, (r + m) * 2.0) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(m, m, r * 2.0, r * 2.0), fill, radius: r })
+        hoop(mut v, r + m, r, 2.5, ui.Color.with_alpha(hue(0xffffff), 0.92))
+        let dark = ui.Color.with_alpha(hue(0x1d1b18), 0.82)
+        if !rubs { hoop(mut v, r + m, r, 1.0, dark) } else {
+            // As many dashes of three points as go around.
+            v.canvas_static("dashes", ui.Size { w: (r + m) * 2.0, h: (r + m) * 2.0 }) { mut c =>
+                let n = std.num.clamp<u64>((r * 6.2832 / 6.0).to_u64(), 3, 180)
+                let step = 6.2831853 / n.to_f32()
+                for i in 0..n { c.arc(ui.canvas.Pt.new(r + m, r + m), r, step * i.to_f32(), step * (i.to_f32() + 0.5), ui.canvas.StrokeStyle { width: 1.0, ink: dark }) }
+            }
+        }
+    }
+    v.decorative()
+}
+
+// ---- Text that is being typed
+
+/// How far the caret is into a line, and how wide each line is, in pixels of the picture: whoever draws the letters knows.
+priv fn draw_draft(mut v: ui.View<Msg>, a: App) {
+    let c: view Canvas = a.c
+    let Some(d) = c.draft else { return }
+    let l: view Look = a.look
+    let k = c.zoom.to_f32()
+    let at = c.to_view(Pt { x: d.x, y: d.y })
+    let line = line_room(a.letters.size).to_f32() * k
+    let (wide, tall) = (a.lay.wide.to_f32().max(1.0) * k + 2.0, line * a.lay.lines.to_f32().max(1.0))
+    let out: f32 = 4.5
+    let ink = hue(l.strong)
+    placed(mut v, "draft", at.x.to_f32() - out, at.y.to_f32() - out, wide + out * 2.0, tall + out * 2.0) { mut v =>
+        for s in a.lay.picked { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(out + s.x.to_f32() * k, out + s.y.to_f32() * k, (s.w.to_f32() * k).max(2.0), s.h.to_f32() * k), fill: ui.Color.with_alpha(hue(0x2563eb), 0.2) }) }
+        // The caret blinks, and stays while something is typed.
+        if a.lay.picked.len() == 0 && (a.calm || (a.now - std.num.min<u64>(a.typed, a.now)) / 530_000_000 % 2 == 0) {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(out + a.lay.caret_x.to_f32() * k - 0.5, out + a.lay.caret_y.to_f32() * k, 1.5, line), fill: ink })
+        }
+        let (w, h) = (wide + out * 2.0, tall + out * 2.0)
+        v.canvas_static("edge", ui.Size { w, h }) { mut c =>
+            let (n, e, r) = (0.75f32, 1.5f32, 5.0f32)
+            dashes(mut c, r, n, w - r, n, e, 7.0, 0.6, ink)
+            dashes(mut c, r, h - n, w - r, h - n, e, 7.0, 0.6, ink)
+            dashes(mut c, n, r, n, h - r, e, 7.0, 0.6, ink)
+            dashes(mut c, w - n, r, w - n, h - r, e, 7.0, 0.6, ink)
+            let st = ui.canvas.StrokeStyle { width: e, ink }
+            let q = r - n
+            let turn: f32 = 1.5707963
+            c.arc(ui.canvas.Pt.new(r, r), q, turn * 2.0, turn * 3.0, st)
+            c.arc(ui.canvas.Pt.new(w - r, r), q, turn * 3.0, turn * 4.0, st)
+            c.arc(ui.canvas.Pt.new(w - r, h - r), q, 0.0, turn, st)
+            c.arc(ui.canvas.Pt.new(r, h - r), q, turn, turn * 2.0, st)
+        }
+    }
+    v.decorative()
+}
+
+// ---- What passes by
+
+priv fn draw_toast(mut v: ui.View<Msg>, a: App, r: ui.Rect) {
+    let l: view Look = a.look
+    let t: view Toast = a.toast
+    let w = v.measure_text(t.text, type_of(12.0, HALF)) + 50.0
+    let icon: Icon = match t.tone { .Info => .Info, .Good => .Check, .Bad => .Alert }
+    v.stack("toast", at_box((r.w - w) / 2.0, r.h - 92.19)) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(hue(l.toast)), border_w: 1.0, border: .Some(hue(l.toast_edge)), radius: 6.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.16, fade_enter: !a.calm })
+        v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 34.19 }, style }) { mut v =>
+            write(mut v, 37.0, 9.0, 16.19, t.text, 12.0, HALF, hue(l.ink))
+            draw_icon(mut v, a, "icon", 13.0, 9.1, Mark { icon, side: 16.0, ink: 0xf5d58c, under: l.toast }, 1.0)
+        }
+        v.describe_live_polite()
+    }
+    v.decorative()
+}
+
+/// A dashed frame with round corners.
+priv fn dash_frame(mut v: ui.View<Msg>, w: f32, h: f32, r: f32, accent: ui.Color) {
+    v.canvas_static("edge", ui.Size { w, h }) { mut c =>
+        dashes(mut c, r, 1.0, w - r, 1.0, 2.0, 6.0, 0.66, accent)
+        dashes(mut c, r, h - 1.0, w - r, h - 1.0, 2.0, 6.0, 0.66, accent)
+        dashes(mut c, 1.0, r, 1.0, h - r, 2.0, 6.0, 0.66, accent)
+        dashes(mut c, w - 1.0, r, w - 1.0, h - r, 2.0, 6.0, 0.66, accent)
+        let turn: f32 = 1.5707963
+        let q = r - 1.0
+        let st = ui.canvas.StrokeStyle { width: 2.0, ink: accent, dash_period: 6.0, dash_duty: 0.66 }
+        c.arc(ui.canvas.Pt.new(r, r), q, turn * 2.0, turn * 3.0, st)
+        c.arc(ui.canvas.Pt.new(w - r, r), q, turn * 3.0, turn * 4.0, st)
+        c.arc(ui.canvas.Pt.new(w - r, h - r), q, 0.0, turn, st)
+        c.arc(ui.canvas.Pt.new(r, h - r), q, turn, turn * 2.0, st)
+    }
+}
+
+/// A picture is held over the window.
+priv fn draw_drop(mut v: ui.View<Msg>, a: App, r: ui.Rect) {
+    let l: view Look = a.look
+    let accent = hue(l.accent)
+    let (w, h) = (r.w - 24.0, r.h - 24.0)
+    let (cw, ch) = (179.19f32, 104.98f32)
+    v.stack("drop", at_box(12.0, 12.0)) { mut v =>
+        v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(0xfbf8f2), 0.86)), radius: 18.0 }) }) { mut v =>
+            dash_frame(mut v, w, h, 18.0, accent)
+            v.stack("card", at_box((w - cw) / 2.0, (h - ch) / 2.0)) { mut v =>
+                v.stack("it", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(hue(l.panel)), radius: 8.0, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.18 }) }) { mut v =>
+                    round(mut v, 63.6, 2.0, 52.0, 52.0, 6.0, hue(l.tint), hue(l.tint))
+                    write_mid(mut v, cw / 2.0, 63.0, 18.19, "Drop to open as a new canvas", 13.0, HALF, hue(l.ink))
+                    write_mid(mut v, cw / 2.0, 86.19, 16.8, "PNG, JPG, WebP, GIF or SVG", 12.0, REGULAR, hue(l.dim))
+                    dash_frame(mut v, cw, ch, 8.0, accent)
+                    draw_icon(mut v, a, "icon", 76.6, 15.0, Mark { icon: .Image, side: 26.0, ink: l.accent, under: l.tint }, 1.0)
+                }
+            }
+        }
+    }
+    v.decorative()
+}
+
+/// The icons the stage may need at any moment.
+pub fn App.stage_marks(a: App) -> [Mark; 6] {
+    let l: view Look = a.look
+    [
+        Mark { icon: .RotateCw, side: 13.0, ink: l.on_accent, under: l.accent }, Mark { icon: .Image, side: 26.0, ink: l.accent, under: l.tint }
+        Mark { icon: .Info, side: 16.0, ink: 0xf5d58c, under: l.toast }, Mark { icon: .Check, side: 16.0, ink: 0xf5d58c, under: l.toast }, Mark { icon: .Alert, side: 16.0, ink: 0xf5d58c, under: l.toast }
+        Mark { icon: .Resize, side: 13.0, ink: l.dim, under: l.chrome }
+    ]
+}
