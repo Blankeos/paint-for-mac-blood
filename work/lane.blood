@@ -1,0 +1,40 @@
+/// The helper: opens and writes pictures on a thread of its own, so that the window never waits.
+namespace paint
+
+pub enum Job {
+    /// How large the picture is as a PNG.
+    Weigh { era: u64, pix: Pix }
+    Save { path: str, pix: Pix }
+    Load { path: str }
+}
+
+pub enum Note {
+    Weighed { era: u64, bytes: u64 }
+    Saved { path: str, ok: bool }
+    Loaded { path: str, pix: Pix, scaled: bool }
+    Unread
+}
+
+/// With `.png` at its end, unless it has it already.
+pub fn png_path(path: str) -> str { let p = path.trim().clone(); if std.text.ascii_lower_str(p).ends_with(".png") { p } else { "${p}.png" } }
+
+pub fn write_png(path: str, p: Pix) -> bool needs { std.sys.Fs } {
+    let bytes = png_of(p)
+    if bytes.len() == 0 { return false }
+    try { std.sys.Fs.write_atomic(path, bytes.view_of())?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn helper(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Note>) needs { Pictures, std.sys.Fs } {
+    loop {
+        let job: Option<Job> = try { .Some(jobs.recv()?) } catch { std.sync.ChannelClosed { .. } => .None }
+        if job is .None { return }
+        let .Some(j) = move job else { return }
+        match move j {
+            .Weigh { era, pix } => { let _ = out.send(.Weighed { era, bytes: png_of(pix).len() }) }
+            .Save { path, pix } => { let p = png_path(path); let ok = write_png(p, pix); let _ = out.send(.Saved { path: p, ok }) }
+            .Load { path } => {
+                if move open_picture(path) is .Some(got) { let (pix, scaled) = move got; let _ = out.send(.Loaded { path, pix, scaled }) } else { let _ = out.send(.Unread) }
+            }
+        }
+    }
+}
