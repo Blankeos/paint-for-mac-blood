@@ -37,16 +37,17 @@ app.setActivationPolicy(.accessory)
 let how = WKWebViewConfiguration()
 how.websiteDataStore = .nonPersistent()
 how.userContentController.addScriptMessageHandler(Work(), contentWorld: .page, name: "work")
-let frame = NSRect(x: 0, y: 0, width: 1220, height: ProcessInfo.processInfo.environment["KEEP"] == nil ? 820 : 788)
+let keep = Double(ProcessInfo.processInfo.environment["KEEP"] ?? "0")!
+let frame = NSRect(x: 0, y: 0, width: 1220, height: keep > 0 ? 788 : 820)
 let web = WKWebView(frame: frame, configuration: how)
 let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
 window.contentView = web
 window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-// A page that nobody sees is slowed down. This one should run as if somebody did, with two pixels to a point.
+// A page that nobody sees is slowed down. This one should run as if somebody did, with two pixels to a point. For memory it has what the screen has, like the new app's window.
 let seen = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
 if web.responds(to: seen) { typealias F = @convention(c) (AnyObject, Selector, Bool) -> Void; unsafeBitCast(web.method(for: seen), to: F.self)(web, seen, false) }
 let sharp = NSSelectorFromString("_setOverrideDeviceScaleFactor:")
-if web.responds(to: sharp) { typealias G = @convention(c) (AnyObject, Selector, CGFloat) -> Void; unsafeBitCast(web.method(for: sharp), to: G.self)(web, sharp, 2) }
+if keep == 0 && web.responds(to: sharp) { typealias G = @convention(c) (AnyObject, Selector, CGFloat) -> Void; unsafeBitCast(web.method(for: sharp), to: G.self)(web, sharp, 2) }
 window.orderFrontRegardless()
 web.load(URLRequest(url: URL(string: a[1])!))
 let script = try! String(contentsOfFile: a[2], encoding: .utf8)
@@ -54,7 +55,6 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
     web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { r in
         switch r { case .success(let v): print(v); case .failure(let e): print("failed:", e) }
         fflush(stdout)
-        let keep = Double(ProcessInfo.processInfo.environment["KEEP"] ?? "0")!
         DispatchQueue.main.asyncAfter(deadline: .now() + keep) {
             if keep > 0 { let all: [Double] = ours().map { Double(usage($0).ri_phys_footprint) / 1048576 }; print("memory total=\(Int(all.reduce(0, +))) MB", all.map { "\(Int($0))" }) }
             exit(0)
