@@ -1,0 +1,40 @@
+namespace paint
+
+test "every icon covers something and stays inside its square" {
+    for i in [Icon.Brush, .Hand, .Pencil, .Eraser, .Line, .Rect, .Ellipse, .Fill, .Eyedropper, .Text, .Undo, .Redo, .New, .Folder, .Copy, .Cut, .Clipboard, .Download, .Trash, .Resize, .Fit, .Sun, .Moon, .Keyboard, .Close, .Check, .Swap, .Alert, .Info] {
+        let c = i.cover(48)
+        let n: u64 = 0
+        let edge: u64 = 0
+        for y in 0..48u64 { for x in 0..48u64 { let k = c[y * 48 + x].to_u64(); n += k; if x == 0 || y == 0 || x == 47 || y == 47 { edge += k } } }
+        assert n / 255 > 60
+        assert n / 255 < 1200
+        assert edge == 0
+    }
+}
+
+test "a path of a box is that box" {
+    let e = Edges.new(10, 10)
+    e.path("M2 3h5v4H2z", 1.0)
+    let c = e.cover()
+    let n: u64 = 0
+    for k in c { n += k.to_u64() }
+    assert n == 20 * 255
+    assert c[3 * 10 + 2] == 255
+    assert c[2 * 10 + 2] == 0
+}
+
+test "two half arcs make a circle" {
+    let e = Edges.new(20, 20)
+    e.path("M2 10a8 8 0 1 0 16 0a8 8 0 1 0-16 0", 1.0)
+    let n: f64 = 0.0
+    for k in e.cover() { n += k.to_f64() / 255.0 }
+    assert (n - 201.06).abs() < 1.0
+}
+
+test "ink laid on for the screen ends where it started" {
+    let t = evened(0xffffff, 0x000000)
+    assert t[0] == 0
+    assert t[255] == 255
+    // Half a black pixel on white is a middle grey, which takes most of the light away.
+    assert t[128] > 190
+}

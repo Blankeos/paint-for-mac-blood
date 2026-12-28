@@ -1,0 +1,238 @@
+/// Turns the icons into pictures.
+namespace paint
+
+/// Reads an SVG path a number or a letter at a time.
+priv struct Pen { text: str, at: u64 = 0 }
+
+priv fn Pen.skip(mut p: Pen) { while p.at < p.text.len() && (p.text.byte(p.at) == ' ' || p.text.byte(p.at) == ',') { p.at += 1 } }
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn Pen.more(mut p: Pen) -> bool { p.skip(); p.at < p.text.len() }
+
+/// The next command, when a letter comes next.
+priv fn Pen.word(mut p: Pen) -> Option<u8> {
+    p.skip()
+    if p.at >= p.text.len() { return .None }
+    let c = p.text.byte(p.at)
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { p.at += 1; .Some(c) } else { .None }
+}
+
+/// Numbers may stand right against each other: `1.5.75-2` is three.
+priv fn Pen.number(mut p: Pen) -> f64 {
+    p.skip()
+    let n = p.text.len()
+    let below = p.at < n && p.text.byte(p.at) == '-'
+    if p.at < n && (below || p.text.byte(p.at) == '+') { p.at += 1 }
+    let v: f64 = 0.0
+    while p.at < n && is_digit(p.text.byte(p.at)) { v = v * 10.0 + (p.text.byte(p.at) - '0').to_f64(); p.at += 1 }
+    if p.at < n && p.text.byte(p.at) == '.' {
+        p.at += 1
+        let k: f64 = 0.1
+        while p.at < n && is_digit(p.text.byte(p.at)) { v += (p.text.byte(p.at) - '0').to_f64() * k; k *= 0.1; p.at += 1 }
+    }
+    if below { 0.0 - v } else { v }
+}
+
+/// An arc's yes or no, which is one digit wide.
+priv fn Pen.flag(mut p: Pen) -> bool { p.skip(); let on = p.at < p.text.len() && p.text.byte(p.at) == '1'; p.at += 1; on }
+
+/// Adds what a path encloses, `k` times as large.
+pub fn Edges.path(mut e: Edges, text: str, k: f64) {
+    let pen = Pen { text: text.clone() }
+    let (start, now, bend) = (Pt {}, Pt {}, Pt {})
+    let what: u8 = 'M'
+    let last: u8 = ' '
+    while pen.more() {
+        if pen.word() is .Some(c) { what = c } else if what == 'M' { what = 'L' } else if what == 'm' { what = 'l' }
+        let near = what >= 'a'
+        let (ox, oy) = if near { (now.x, now.y) } else { (0.0f64, 0.0f64) }
+        let from = now
+        match if near { what - 32 } else { what } {
+            'M' => { e.edge(big(now, k), big(start, k)); now = Pt { x: ox + pen.number(), y: oy + pen.number() }; start = now }
+            'L' => { now = Pt { x: ox + pen.number(), y: oy + pen.number() }; e.edge(big(from, k), big(now, k)) }
+            'H' => { now = Pt { x: ox + pen.number(), y: now.y }; e.edge(big(from, k), big(now, k)) }
+            'V' => { now = Pt { x: now.x, y: oy + pen.number() }; e.edge(big(from, k), big(now, k)) }
+            'C' | 'S' => {
+                let smooth = what == 'S' || what == 's'
+                let a = if !smooth { Pt { x: ox + pen.number(), y: oy + pen.number() } } else if last == 'C' || last == 'S' { Pt { x: now.x * 2.0 - bend.x, y: now.y * 2.0 - bend.y } } else { now }
+                bend = Pt { x: ox + pen.number(), y: oy + pen.number() }
+                now = Pt { x: ox + pen.number(), y: oy + pen.number() }
+                e.cubic(big(from, k), big(a, k), big(bend, k), big(now, k))
+            }
+            'Q' | 'T' => {
+                let smooth = what == 'T' || what == 't'
+                bend = if !smooth { Pt { x: ox + pen.number(), y: oy + pen.number() } } else if last == 'Q' || last == 'T' { Pt { x: now.x * 2.0 - bend.x, y: now.y * 2.0 - bend.y } } else { now }
+                now = Pt { x: ox + pen.number(), y: oy + pen.number() }
+                e.cubic(big(from, k), big(between(from, bend, 2.0 / 3.0), k), big(between(now, bend, 2.0 / 3.0), k), big(now, k))
+            }
+            'A' => {
+                let (rx, ry, turn) = (pen.number(), pen.number(), pen.number() * PI / 180.0)
+                let (far, clockwise) = (pen.flag(), pen.flag())
+                now = Pt { x: ox + pen.number(), y: oy + pen.number() }
+                e.arc(from, now, rx, ry, turn, far, clockwise, k)
+            }
+            'Z' => { e.edge(big(now, k), big(start, k)); now = start }
+            _ => return
+        }
+        last = if near { what - 32 } else { what }
+    }
+    e.edge(big(now, k), big(start, k))
+}
+
+priv fn big(p: Pt, k: f64) -> Pt { Pt { x: p.x * k, y: p.y * k } }
+priv fn between(a: Pt, b: Pt, t: f64) -> Pt { Pt { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } }
+
+priv fn Edges.cubic(mut e: Edges, a: Pt, b: Pt, c: Pt, d: Pt) {
+    let last = a
+    for i in 1..=12u64 {
+        let t = i.to_f64() / 12.0
+        let u = 1.0 - t
+        let (p, q, r, s) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+        let next = if i == 12 { d } else { Pt { x: p * a.x + q * b.x + r * c.x + s * d.x, y: p * a.y + q * b.y + r * c.y + s * d.y } }
+        e.edge(last, next)
+        last = next
+    }
+}
+
+/// Part of an ellipse from `a` to `b`, the way SVG describes one.
+priv fn Edges.arc(mut e: Edges, a: Pt, b: Pt, wide: f64, tall: f64, turn: f64, far: bool, clockwise: bool, k: f64) {
+    if wide == 0.0 || tall == 0.0 || a == b { e.edge(big(a, k), big(b, k)); return }
+    let half = spin((a.x - b.x) / 2.0, (a.y - b.y) / 2.0, 0.0 - turn)
+    let need = (half.x / wide) * (half.x / wide) + (half.y / tall) * (half.y / tall)
+    let grow = if need > 1.0 { need.sqrt() } else { 1.0 }
+    let (rx, ry) = (wide * grow, tall * grow)
+    let (p, q) = (rx * half.y / ry, 0.0 - ry * half.x / rx)
+    let under = rx * rx * half.y * half.y + ry * ry * half.x * half.x
+    let s = ((rx * rx * ry * ry - under) / under).max(0.0).sqrt() * if far == clockwise { -1.0 } else { 1.0 }
+    let mid = spin(p * s, q * s, turn)
+    let (cx, cy) = (mid.x + (a.x + b.x) / 2.0, mid.y + (a.y + b.y) / 2.0)
+    let from = ((half.y - q * s) / ry).atan2((half.x - p * s) / rx)
+    let to = ((0.0 - half.y - q * s) / ry).atan2((0.0 - half.x - p * s) / rx)
+    let sweep = to - from
+    if clockwise && sweep < 0.0 { sweep += PI * 2.0 }
+    if !clockwise && sweep > 0.0 { sweep -= PI * 2.0 }
+    let n = (sweep.abs() / (PI / 24.0)).ceil().to_u64() + 1
+    let last = a
+    for i in 1..=n {
+        let t = from + sweep * i.to_f64() / n.to_f64()
+        let at = spin(rx * t.cos(), ry * t.sin(), turn)
+        let next = if i == n { b } else { Pt { x: cx + at.x, y: cy + at.y } }
+        e.edge(big(last, k), big(next, k))
+        last = next
+    }
+}
+
+/// How much of each pixel an icon covers, in a square of `n`.
+pub fn Icon.cover(i: Icon, n: u64) -> Vec<u8> {
+    let e = Edges.new(n, n)
+    e.path(i.shape(), n.to_f64() / 24.0)
+    e.cover()
+}
+
+// ---- Light
+
+/// A colour channel as an amount of light, from 0 to 1.
+pub fn light_of(c: u32) -> f64 { let v = c.to_f64() / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).pow(2.4) } }
+
+/// How bright a colour is to the eye.
+pub fn bright(rgb: u32) -> f64 { light_of((rgb >> 16) & 255) * 0.2126 + light_of((rgb >> 8) & 255) * 0.7152 + light_of(rgb & 255) * 0.0722 }
+
+pub fn mixed(under: u32, ink: u32, k: f64) -> u32 {
+    let out: u32 = 0
+    for s in [16u32, 8, 0] { let (a, b) = (((under >> s) & 255).to_f64(), ((ink >> s) & 255).to_f64()); out |= round_up(a + (b - a) * k).to_u32() << s }
+    out
+}
+
+/// The screen adds light, where the drawing was made to mix numbers. For ink of one colour on ground of another this says how much
+/// of the ink to lay on so that the result is the one meant.
+pub fn evened(under: u32, ink: u32) -> Vec<u8> {
+    let (from, to) = (bright(under), bright(ink))
+    let out: Vec<u8> = []
+    for i in 0..256u64 {
+        let k = i.to_f64() / 255.0
+        let a = if (to - from).abs() < 0.01 { k } else { clamp_to((bright(mixed(under, ink, k)) - from) / (to - from), 0.0, 1.0) }
+        out.push(round_up(a * 255.0).to_u8())
+    }
+    out
+}
+
+/// A picture of one ink, for the ground it is going to lie on.
+pub fn inked(cover: Vec<u8>, ink: u32, under: u32) -> Vec<u32> {
+    let even = evened(under, ink)
+    let c = pixel_of(ink) & 0xffffff
+    let out: Vec<u32> = []
+    for k in cover { out.push(c | (even[k.to_u64()].to_u32() << 24)) }
+    out
+}
+
+/// The app's sign at the top left: a tilted square that goes from one colour to another, with a brush on it. `n` pixels for 30 points.
+pub fn sign(n: u64, dark: bool, under: u32) -> Vec<u32> {
+    let k = n.to_f64() / 30.0
+    let (a, b) = if dark { (0x74d2ffu32, 0x4cc2ffu32) } else { (0x2aa8f2u32, 0x7c5cf0u32) }
+    let ink: u32 = if dark { 0x001a2e } else { 0xffffff }
+    let tilt = 0.0 - 3.0 * PI / 180.0
+    let brush = Icon.Brush.cover(96)
+    let out: Vec<u32> = []
+    for y in 0..n {
+        for x in 0..n {
+            let (sum, r, g, bl) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+            let shade: f64 = 0.0
+            for s in 0..16u64 {
+                let px = (x.to_f64() + (s % 4).to_f64() / 4.0 + 0.125) / k - 15.0
+                let py = (y.to_f64() + (s / 4).to_f64() / 4.0 + 0.125) / k - 15.0
+                let p = spin(px, py, 0.0 - tilt)
+                let low = spin(px, py, 0.0 - tilt)
+                shade += (1.0 - (round_box(low.x, low.y - 1.0, 11.0, 6.0) + 1.0) / 2.0).max(0.0).min(1.0) * 0.16
+                if round_box(p.x, p.y, 11.0, 6.0) > 0.0 { continue }
+                let c = mixed(a, b, clamp_to((p.x + p.y + 22.0) / 44.0, 0.0, 1.0))
+                if dark && p.y < -10.0 { c = mixed(c, 0xffffff, 0.35) }
+                let (ix, iy) = ((p.x + 7.5) / 15.0 * 96.0, (p.y + 7.5) / 15.0 * 96.0)
+                if ix >= 0.0 && iy >= 0.0 && ix < 96.0 && iy < 96.0 { c = mixed(c, ink, brush[iy.to_u64() * 96 + ix.to_u64()].to_f64() / 255.0) }
+                sum += 1.0
+                r += ((c >> 16) & 255).to_f64()
+                g += ((c >> 8) & 255).to_f64()
+                bl += (c & 255).to_f64()
+            }
+            let ground = if dark { under } else { mixed(under, 0, shade / 16.0) }
+            let top = if sum > 0.0 { (round_up(r / sum).to_u32() << 16) | (round_up(g / sum).to_u32() << 8) | round_up(bl / sum).to_u32() } else { ground }
+            let c = mixed(ground, top, sum / 16.0)
+            out.push(if c == under { 0 } else { pixel_of(c) })
+        }
+    }
+    out
+}
+
+/// How far a point is outside a box with round corners, whose middle is at 0, 0.
+priv fn round_box(x: f64, y: f64, half: f64, r: f64) -> f64 {
+    let (dx, dy) = (x.abs() - half + r, y.abs() - half + r)
+    (dx.max(0.0) * dx.max(0.0) + dy.max(0.0) * dy.max(0.0)).sqrt() + dx.max(dy).min(0.0) - r
+}
+
+/// The wheel that opens the system's colours: `n` pixels for 26 points.
+pub fn wheel(n: u64, edge: u32, middle: u32, under: u32) -> Vec<u32> {
+    let stops: [u32; 9] = [0xff3b30, 0xff9500, 0xffcc00, 0x34c759, 0x00c7be, 0x007aff, 0x5856d6, 0xaf52de, 0xff3b30]
+    let k = n.to_f64() / 26.0
+    let out: Vec<u32> = []
+    for y in 0..n {
+        for x in 0..n {
+            let (px, py) = ((x.to_f64() + 0.5) / k - 13.0, (y.to_f64() + 0.5) / k - 13.0)
+            let far = (px * px + py * py).sqrt()
+            let at = (px.atan2(0.0 - py) / (PI * 2.0) + 1.0) * 8.0
+            let at = at - (at / 8.0).floor() * 8.0
+            let i = std.num.min<u64>(at.to_u64(), 7)
+            let c = mixed(stops[i], stops[i + 1], at - i.to_f64())
+            let c = mixed(c, edge, clamp_to((far - 12.0) * k + 0.5, 0.0, 1.0))
+            let c = mixed(c, middle, clamp_to((4.0 - far) * k + 0.5, 0.0, 1.0))
+            let on = clamp_to((13.0 - far) * k + 0.5, 0.0, 1.0)
+            out.push(if on == 0.0 { 0 } else { pixel_of(mixed(under, c, on)) })
+        }
+    }
+    out
+}
+
+/// Squares of two greys, the way a see-through picture looks. `side` is how many pixels one takes.
+pub fn checks(w: u64, h: u64, side: f64, a: u32, b: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for y in 0..h { for x in 0..w { out.push(pixel_of(if ((x.to_f64() / side).to_u64() + (y.to_f64() / side).to_u64()) % 2 == 0 { a } else { b })) } }
+    out
+}
