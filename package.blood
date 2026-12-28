@@ -4,4 +4,18 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.25"
     entry: "paint.main"
+    ffi: Ffi {
+        symbols: ["paint_*"]
+        macos: Link {
+            c_sources: ["mac/shell.m"]
+            c_flags: ["-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit", "CoreText", "ImageIO"]
+        }
+    }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
 }

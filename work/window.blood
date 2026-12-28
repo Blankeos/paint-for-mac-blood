@@ -1,0 +1,265 @@
+/// Opens the window and keeps it fed: events in, news from the helper in, one picture out, then sleep.
+namespace paint
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// How the app was started.
+pub struct Start {
+    /// Where settings are kept instead of the usual folder, for trying things out.
+    home: str = ""
+    /// Draw off screen and save pictures here.
+    watch: str = ""
+    script: Vec<Cue> = []
+    open: str = ""
+    w: f32 = 1220.0
+    h: f32 = 820.0
+    dark: bool = false
+}
+
+/// One step of a script: `key cmd+z`, `type text`, `drag 300,300 500,400`, `wait 300`, `shot name`.
+pub struct Cue { what: str, with: str }
+
+pub fn steps_of(text: str) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    for line in text.split("\n") {
+        let t = line.trim().clone()
+        if t.len() == 0 || t.starts_with("#") { continue }
+        let (a, b) = halves(t, " ")
+        out.push(Cue { what: a, with: b.replace("\\n", "\n") })
+    }
+    out
+}
+
+/// What comes before the first `by` and after it.
+pub fn halves(s: str, by: str) -> (str, str) { let at: Option<u64> = try { .Some(s.find(by)?) } catch { std.NotFound { .. } => .None }; if at is .Some(i) { (s[0..i].clone(), s[i + by.len()..].clone()) } else { (s.clone(), "") } }
+pub fn number_of(s: str) -> f64 { std.num.parse_f64(s.trim()) ?? 0.0 }
+priv fn point_of(text: str) -> (f32, f32) { let (a, b) = halves(text, ","); (number_of(a).to_f32(), number_of(b).to_f32()) }
+
+priv fn key_of(word: str) -> (ui.KeyIn, ui.Mods) {
+    let m = ui.Mods {}
+    let last = ""
+    for part in word.split("+") { match "${part}" { "cmd" => m.cmd = true, "shift" => m.shift = true, "ctrl" => m.ctrl = true, "opt" => m.opt = true, _ => last = "${part}" } }
+    let k: ui.KeyIn = match last {
+        "enter" => .Enter, "tab" => .Tab, "esc" => .Escape, "back" => .Backspace, "del" => .Delete, "space" => .Space, "up" => .Up, "down" => .Down, "left" => .Left, "right" => .Right, "home" => .Home, "end" => .End, "f2" => .F { n: 2 }
+        "" => .Char { ch: '+' }
+        _ => .Char { ch: last.byte(0).to_u32() }
+    }
+    (k, m)
+}
+
+/// Does what the app asked for. False when it asked to quit.
+priv fn serve(mut a: App, mut sh: ui.Window, jobs: std.sync.Channel<Job>, mut remember: bool, mut mixing: bool, watch: str) -> bool needs { ui.WindowHost, Shell, Pictures } {
+    while !a.needs.is_empty() {
+        for n in move std.mem.take(mut a.needs) {
+            match move n {
+                .Open => { let p = if watch.len() > 0 { "" } else { pick_picture() }; if p.len() > 0 { let _ = jobs.send(.Load { path: p }) } }
+                .Load { path } => { let _ = jobs.send(.Load { path }) }
+                .Save => {
+                    let name = "${safe_name(a.c.doc.name)}.png"
+                    let p = if watch.len() > 0 { std.path.join(watch, name) } else { pick_place(name) }
+                    if p.len() > 0 { let pix = a.c.flatten(); let _ = jobs.send(.Save { path: p, pix }) } else { a.tell("Export cancelled — nothing was saved.", .Info) }
+                }
+                .Copy => if move std.mem.take(mut a.going) is .Some(p) {
+                    let png = png_of(p)
+                    if png.len() == 0 || Shell.copy(png.view_of()) == 0 { a.tell("Clipboard is unavailable here. Use Export PNG instead.", .Bad) }
+                }
+                .Paste => { let got = paste_picture(); if move got is .Some(x) { let (pix, scaled) = move x; a.pasted(.Some(pix), scaled) } else { a.pasted(.None, false) } }
+                .CopyText { text } => { let _ = sh.clipboard_write(text) }
+                .PasteText => if sh.clipboard_read() is .Some(t) { a.type_in(t) }
+                .Mix { second } => { mixing = second; if watch.len() == 0 { Shell.mix((if second { a.prefs.second } else { a.prefs.color }).to_u64()) } }
+                .Remember => remember = true
+                .Quit => return false
+            }
+        }
+    }
+    true
+}
+
+/// What the numbers of the menu bar mean.
+priv fn menu_act(n: u64) -> Option<Act> {
+    match n { 1 => .Some(.New), 2 => .Some(.Open), 3 => .Some(.Export), 4 => .Some(.ClearLayer), 5 => .Some(.ZoomIn), 6 => .Some(.ZoomOut), 7 => .Some(.Actual), 8 => .Some(.Fit), _ => .None }
+}
+
+/// The number of the pointer to show, for `mac/shell.m`. 0 leaves it to the window.
+priv fn App.pointer_number(a: App) -> u64 {
+    if a.covered() || a.menu.is_some() || a.c.pointer.is_none() { return 0 }
+    if a.c.mode is .Idle { if a.c.grip(a.c.pointer_view) == .Turn { return 12 } }
+    match a.c.pointer_kind() { .Arrow => 1, .Nothing => 2, .Grab => 3, .Grabbing => 4, .Move => 5, .Text => 6, .Cross => 7, .WestEast => 8, .NorthSouth => 9, .Rising => 10, .Falling => 11 }
+}
+
+pub struct Hint { at: ui.Rect, text: str }
+
+/// What is said about everything that can be pressed.
+pub fn App.hints(a: App, wide: |str, f32, u8| -> f32) -> Vec<Hint> {
+    let out: Vec<Hint> = []
+    if a.covered() || a.menu.is_some() { return out }
+    let say = [a.knobs(wide), if a.prefs.layers { a.layer_knobs() } else { [] }]
+    for list in say { for k in list { if k.tip.len() > 0 { out.push(Hint { at: ui.Rect.new(k.x, k.y, k.w, k.h), text: k.tip.clone() }) } } }
+    let f = a.c.tool.facts()
+    out.push(Hint { at: ui.Rect.new(17.0, 166.0, a.bar(wide).head, 24.0), text: "${a.c.tool.about()} Shortcut: ${f.key}" })
+    out.push(Hint { at: ui.Rect.new(537.0, 80.5, 26.0, 26.0), text: "Color 1: ${loud(a.prefs.color)} — left-click a swatch or draw with it" })
+    out.push(Hint { at: ui.Rect.new(545.0, 106.5, 14.0, 21.0), text: "Color 2: ${loud(a.prefs.second)} — right-click a swatch or right-drag on the canvas" })
+    for i in 0..PALETTE.len() { let (n, c) = PALETTE[i]; out.push(Hint { at: ui.Rect.new(586.0 + (i % 10).to_f32() * 20.0, 86.5 + (i / 10).to_f32() * 20.0, 16.0, 16.0), text: "${n} · ${loud(c)} — click for Color 1, right-click for Color 2" }) }
+    out.push(Hint { at: ui.Rect.new(798.0, 91.5, 26.0, 26.0), text: "Edit Color 1" })
+    if a.prefs.layers {
+        let n = a.c.doc.layers.len()
+        for r in 0..n {
+            let y = HEAD + 46.0 + r.to_f32() * ROW
+            if y + 52.0 > a.h - FOOT - 76.0 { break }
+            let x = a.w - SIDE + 7.0
+            out.push(Hint { at: ui.Rect.new(x + 7.0, y + 14.0, 24.0, 24.0), text: if a.c.doc.layers[n - 1 - r].visible { "Hide layer" } else { "Show layer" } })
+            out.push(Hint { at: ui.Rect.new(x + 95.0, y + 8.0, 121.0, 22.0), text: "Double-click to rename" })
+        }
+    }
+    out
+}
+
+priv fn loud(c: u32) -> str { std.text.ascii_upper_str(write_hex(c)) }
+
+/// Whether two lists of hints say the same in the same places.
+priv fn same_hints(a: Vec<Hint>, b: Vec<Hint>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].at != b[i].at || a[i].text != b[i].text { return false } }
+    true
+}
+
+pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Channel<Note>) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, Shell, Pictures, Letters, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let began = std.sys.Clock.now()
+    let watching = start.watch.len() > 0
+    let folder = if start.home.len() > 0 { start.home.clone() } else { app_folder() }
+    let place = std.path.join(folder, "settings.json")
+    let prefs = read_prefs(try { std.sys.Fs.read_text(place)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" })
+    let a = App.new(move prefs, if watching { start.dark } else { Shell.system_dark() != 0 })
+    a.w = start.w
+    a.h = start.h
+    if !watching { Shell.early() }
+    let _ = Shell.fonts()
+    let theme: ui.tokens.Theme = if a.look.dark { .Dark } else { .Light }
+    let sh = if watching { ui.Window.open(start.w, start.h, a.title(), theme, ui.SurfaceMode.Headless {}) } else { ui.Window.open(start.w, start.h, a.title(), theme, ui.SurfaceMode.Standard { min_w_pt: 960.0, min_h_pt: 640.0 }) }
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let faces: [(u8, str, u8); 7] = [(REGULAR, "Selawik", 0), (HALF, "Selawik", 2), (BOLD, "Selawik", 3), (KEYS, "Courier New", 0), (SERIF, "Iowan Old Style", 0), (MONO, "Menlo", 0), (SERIF_ITALIC, "Georgia-BoldItalic", 3)]
+    for (face, name, weight) in faces { let _ = sh.font(face, name, weight) }
+    if watching { Shell.own_board() } else { Shell.setup(start.w.to_f64(), start.h.to_f64()) }
+    defer Shell.drop_board()
+    if start.open.len() > 0 { a.need(.Load { path: start.open.clone() }) }
+    a.refocus()
+
+    let scene = ui.Scene.open<Msg>(8192, start.w, start.h)
+    let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(64, none)
+    let text = ui.OutlineText {}
+    let play = Play.new()
+    let (tries, first, again) = (0u64, true, false)
+    let (remember, mixing) = (false, false)
+    let kept: u64 = 0
+    let title = a.title()
+    let dark = a.look.dark
+    let hints: Vec<Hint> = []
+    let drawn_for = ""
+    let ahead: u64 = 0
+    loop {
+        let blinks = a.c.draft.is_some() && !a.calm
+        let wait: u64 = if first || again || play.busy(start) { 0 } else if scene.wants_frame() { 50 } else if a.png_asked { 12 } else if blinks { 120 } else { 250 }
+        let n = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
+            sh.poll_window(wait, mut into, mut scene, text)
+        }
+        let clock = std.sys.Clock.now() + ahead
+        let now = clock - began + SECOND
+        let blinked = blinks && (a.now - std.num.min<u64>(a.typed, a.now)) / 530_000_000 != (now - std.num.min<u64>(a.typed, now)) / 530_000_000
+        a.now = now
+        let touched = n > 0 || first || again || blinked
+        again = false
+        let open = true
+        for i in 0..n {
+            let e = events.get(i)
+            if !sh.route_event(e, mut scene, mut a) { open = false }
+            // Whatever was pressed, the canvas has the keys again.
+            if e.kind == ui.engine.EV_UP { a.refocus() }
+        }
+        if !open || scene.quit { break }
+        if watching { let _ = sh.route_event(ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0, a: 0, b: 0, t_ns: clock }, mut scene, mut a) }
+        let woke = std.sys.Clock.now()
+        if play.busy(start) || watching {
+            if play.over(start, now) { break }
+            if play.step(start, mut a, mut sh, mut scene, now, mut ahead) { touched = true }
+        }
+        if !watching {
+            if Shell.quitting() != 0 { break }
+            if menu_act(Shell.menu_take()) is .Some(x) { if !a.covered() { a.act(x); a.listen(); touched = true } }
+            let spread = Shell.pinch(0)
+            if spread != 1.0 && !a.covered() { a.c.zoom_at(a.c.zoom * spread, Shell.pinch(1), Shell.pinch(2) - HEAD.to_f64()); touched = true }
+            let over = Shell.hovering() != 0 && !a.covered()
+            if over != a.over { a.over = over; touched = true }
+            let path = take_drop()
+            if path.len() > 0 { a.dropped(path); touched = true }
+            let c = Shell.mixed()
+            if c != 0 { a.paint((c & 0xffffff).to_u32(), mixing, false); touched = true }
+        }
+        if !serve(mut a, mut sh, jobs, mut remember, mut mixing, start.watch) { break }
+        while out.len() > 0 {
+            let got: Option<Note> = match move out.try_recv() { .Ok(x) => .Some(x), .Err(_) => .None }
+            let .Some(x) = move got else { break }
+            touched = true
+            match move x {
+                .Weighed { era, bytes } => { a.png = .Some(bytes); a.png_era = era; a.png_asked = false }
+                .Saved { path, ok } => if ok { a.saved(std.path.file_name(path) ?? path) } else { a.tell("Export failed. Please try again.", .Bad) }
+                .Loaded { path, pix, scaled } => a.landed(pix, std.path.file_name(path) ?? path, scaled)
+                .Unread => a.tell("Couldn't open that image. Try PNG, JPG, WebP, GIF, or SVG.", .Bad)
+            }
+        }
+        if a.toast.text.len() > 0 && now > a.toast.until { a.toast = Toast {}; touched = true }
+
+        let size = scene.vp()
+        if a.w != size.w || a.h != size.h { a.w = size.w; a.h = size.h; touched = true }
+        { let p = sh.pixel_size(); if size.w > 0.0 && p.w > 0 { let px = (p.w.to_f64() / size.w.to_f64() * 4.0).round() / 4.0; if px >= 1.0 && px != a.px { a.px = px; touched = true } } }
+        a.calm = watching || Shell.reduce_motion() != 0
+        scene.prefer(if a.calm { .Reduced } else { .Full })
+        if touched {
+            let r = a.stage()
+            a.c.lay_out(r.w.to_f64(), r.h.to_f64())
+            // The letters are only drawn again when they changed.
+            let what = if a.c.draft is .Some(d) { "${d.typing.text}|${d.typing.marked}|${d.typing.at}|${d.typing.from}|${a.letters}|${a.c.inked}" } else { "" }
+            if what != drawn_for { drawn_for = what; a.typed = now; a.draw_letters() }
+            if a.title() != title { title = a.title(); let _ = sh.set_title(title) }
+            if a.look.dark != dark { dark = a.look.dark; let _ = sh.set_theme(if dark { .Dark } else { .Light }) }
+        }
+        if !watching && !first && Shell.visible() == 0 { continue }
+        if touched || scene.wants_frame() {
+            if touched {
+                let _ = a.refresh_icons(mut sh)
+                a.refresh_board(mut sh)
+                let _ = a.refresh_thumbs(mut sh)
+                scene.invalidate()
+            }
+            let kind = scene.step_host(a, mut sh)
+            let shown: ui.engine.FrameKind = if kind is .Idle && touched { .Paint } else { kind }
+            // Telling the display that more is coming is what makes it keep time for a fade.
+            let active = scene.wants_frame()
+            if kind is .Idle && !(shown is .Idle) { sh.encode(scene, shown) }
+            if watching { if !(shown is .Idle) { let _ = sh.present_offscreen(mut scene, shown, active) } }
+            else if !(shown is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) { let _ = sh.present(mut scene, shown, active) }
+            if first && start.watch == "-" { std.sys.Stdio.write_out("first picture after ${(std.sys.Clock.now() - began) / 1000} µs\n") ?? () }
+            play.took(std.sys.Clock.now() - woke)
+        }
+        if !watching && touched {
+            Shell.pointer(a.pointer_number())
+            let _ = sh.set_cursor(if a.c.pointer.is_some() && !a.covered() || scene.hovered().is_none() { .Default } else if scene.hovered() == sheet_id("wide") || scene.hovered() == sheet_id("tall") { .Text } else { .Pointer })
+            let next = a.hints { t, s, f => sh.measure_text(t, s, f, "") }
+            if !same_hints(next, hints) { hints = next; Shell.hints_clear(); for x in hints { Shell.hint(x.at.x.to_f64(), x.at.y.to_f64(), x.at.w.to_f64(), x.at.h.to_f64(), x.text) } }
+        }
+        // How large the picture is as a file, once it holds still.
+        if (a.png.is_none() || a.png_era != a.c.era) && !a.png_asked && a.c.mode is .Idle { a.png_asked = true; let pix = a.c.doc.flatten(); let _ = jobs.send(.Weigh { era: a.c.era, pix }) }
+        if remember { if kept == 0 { kept = now } else if now > kept + SECOND / 2 || watching { remember = false; kept = 0; try { std.sys.Fs.write_atomic(place, std.bytes.of_str(a.prefs.write()).view_of())? } catch { std.sys.IoError { .. } => () } } }
+        // What was asked to have the keyboard may only exist now that it has been drawn.
+        if a.focus is .Some(id) {
+            if scene.focused() == id || tries > 4 { a.focus = .None; tries = 0 }
+            else { tries += 1; if scene.rect_of(id).is_some() { scene.input(mut a, .Focus { id }) }; again = true }
+        }
+        play.shoot(mut sh, start, again || a.png_asked)
+        first = false
+    }
+    if remember { try { std.sys.Fs.write_atomic(place, std.bytes.of_str(a.prefs.write()).view_of())? } catch { std.sys.IoError { .. } => () } }
+    0
+}
