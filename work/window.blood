@@ -208,7 +208,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
             touched = true
             match move x {
                 .Weighed { era, bytes } => { a.png = .Some(bytes); a.png_era = era; a.png_asked = false }
-                .Saved { path, ok } => if ok { a.saved(std.path.file_name(path) ?? path) } else { a.tell("Export failed. Please try again.", .Bad) }
+                .Saved { path, ok } => { play.wrote(std.sys.Clock.now() + ahead - began + SECOND); if ok { a.saved(std.path.file_name(path) ?? path) } else { a.tell("Export failed. Please try again.", .Bad) } }
                 .Loaded { path, pix, scaled } => a.landed(pix, std.path.file_name(path) ?? path, scaled)
                 .Unread => a.tell("Couldn't open that image. Try PNG, JPG, WebP, GIF, or SVG.", .Bad)
             }

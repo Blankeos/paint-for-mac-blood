@@ -14,6 +14,9 @@ glide small-fill fill 40 0,0 0,0
 glide small-undo undo 40 0,0 0,0
 glide small-rotate rotate 40 0,0 0,0
 glide small-png png 20 0,0 0,0
+glide small-save save 20 0,0 0,0
+wait 500
+glide small-again again 20 0,0 0,0
 wait 300
 # 3000 by 2000 with four layers, each with a stroke on it
 key cmd+n
@@ -47,4 +50,7 @@ glide large-fill fill 12 0,0 0,0
 glide large-undo undo 12 0,0 0,0
 glide large-rotate rotate 12 0,0 0,0
 glide large-png png 8 0,0 0,0
+glide large-save save 8 0,0 0,0
+wait 500
+glide large-again again 8 0,0 0,0
 wait 500

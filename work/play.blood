@@ -14,6 +14,8 @@ pub struct Play {
     name: str = ""
     count: bool = false
     worked: u64 = 0
+    /// When a file was asked for that is not written yet.
+    asked: u64 = 0
 }
 
 pub fn Play.new() -> Play { Play { cue: 0, at: (0.0, 0.0), by: (0.0, 0.0) } }
@@ -25,13 +27,16 @@ pub fn Play.busy(p: Play, s: Start) -> bool { p.cue < s.script.len() || p.glide 
 /// The end of a script is somebody quitting, unless the window is a real one.
 pub fn Play.over(p: Play, s: Start, now: u64) -> bool { !p.busy(s) && now >= p.pause && s.watch.len() > 0 }
 
+/// The file that was asked for is written.
+pub fn Play.wrote(mut p: Play, now: u64) { if p.asked > 0 { p.times.push(now - p.asked); p.asked = 0 } }
+
 /// Keeps how long the last picture took, from the event to the last command for the screen.
 pub fn Play.took(mut p: Play, ns: u64) { if p.count { p.times.push(ns); p.count = false } }
 
 priv fn point(text: str) -> (f32, f32) { let (a, b) = halves(text, ","); (number_of(a).to_f32(), number_of(b).to_f32()) }
 
 pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene: ui.Scene<Msg>, now: u64, mut ahead: u64) -> bool needs { ui.WindowHost, Shell, std.sys.Stdio, std.sys.Clock } {
-    if p.shot.len() > 0 { return false }
+    if p.shot.len() > 0 || p.asked > 0 { return false }
     if p.glide > 0 {
         // Two pictures of a 60 Hz screen between one and the next, so that none waits for the graphics chip to finish the one before.
         if now < p.pause { return false }
@@ -48,7 +53,11 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
             "rotate" => a.act(.Right)
             "flip" => a.act(.Across)
             "fill" => { let v = a.c.to_view(Pt { x: 3.0, y: 3.0 }); a.c.color = if p.glide % 2 == 0 { 0x3366ff } else { 0xffcc33 }; a.c.down(v, .Left, Held {}, 1); a.c.up(v, Held {}) }
-            "png" => { let _ = png_of(a.c.flatten()) }
+            // The bytes of the file alone, from the layers in one picture, of two pictures in turn.
+            "png" => { a.act(if p.glide % 2 == 1 { .Undo } else { .Redo }); let pix = a.c.flatten(); let from = std.sys.Clock.now(); let _ = png_of(pix); p.times.push(std.sys.Clock.now() - from); p.count = false }
+            "flatten" => { a.act(if p.glide % 2 == 1 { .Undo } else { .Redo }); let from = std.sys.Clock.now(); let _ = a.c.flatten(); p.times.push(std.sys.Clock.now() - from); p.count = false }
+            // From asking until the file is written. `save` right after a change, `again` with nothing changed since.
+            "save" | "again" => { if p.how == "save" { a.act(if p.glide % 2 == 1 { .Undo } else { .Redo }) }; a.need(.Save); p.asked = now; p.count = false }
             _ => {
                 // Round and round, so that a long stroke stays on the paper.
                 let t = p.times.len().to_f64() * 0.11
