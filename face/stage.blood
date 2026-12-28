@@ -229,16 +229,22 @@ priv fn draw_draft(mut v: ui.View<Msg>, a: App) {
 
 // ---- What passes by
 
+priv fn toast_mark(l: Look, t: Tone) -> Mark {
+    let (icon, ink, under): (Icon, u32, u32) = match t { .Info => (.Info, 0xf5d58c, l.toast), .Good => (.Check, 0x9fe3b5, l.toast), .Bad => (.Alert, 0xffb09a, if l.dark { 0x4a1f1f } else { 0xfde7e7 }) }
+    Mark { icon, side: 16.0, ink, under }
+}
+
 priv fn draw_toast(mut v: ui.View<Msg>, a: App, r: ui.Rect) {
     let l: view Look = a.look
     let t: view Toast = a.toast
     let w = v.measure_text(t.text, type_of(12.0, HALF)) + 50.0
-    let icon: Icon = match t.tone { .Info => .Info, .Good => .Check, .Bad => .Alert }
+    let m = toast_mark(l, t.tone)
+    let (ground, edge, ink): (u32, u32, u32) = if t.tone != .Bad { (l.toast, l.toast_edge, l.ink) } else if l.dark { (0x4a1f1f, 0x6b2b2b, 0xffd0d0) } else { (0xfde7e7, 0xf3b8b8, 0x8a1b1b) }
     v.stack("toast", at_box((r.w - w) / 2.0, r.h - 92.19)) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(hue(l.toast)), border_w: 1.0, border: .Some(hue(l.toast_edge)), radius: 6.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.16, fade_enter: !a.calm })
+        let style = v.style(ui.Style { bg: .Some(hue(ground)), border_w: 1.0, border: .Some(hue(edge)), radius: 6.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.16, fade_enter: !a.calm })
         v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 34.19 }, style }) { mut v =>
-            write(mut v, 37.0, 9.0, 16.19, t.text, 12.0, HALF, hue(l.ink))
-            draw_icon(mut v, a, "icon", 13.0, 9.1, Mark { icon, side: 16.0, ink: 0xf5d58c, under: l.toast }, 1.0)
+            write(mut v, 37.0, 9.0, 16.19, t.text, 12.0, HALF, hue(ink))
+            draw_icon(mut v, a, "icon", 13.0, 9.1, m, 1.0)
         }
         v.describe_live_polite()
     }
@@ -290,7 +296,7 @@ pub fn App.stage_marks(a: App) -> [Mark; 6] {
     let l: view Look = a.look
     [
         turner_mark(l, if a.c.box() is .Some(t) { t.angle } else { 0.0 }), Mark { icon: .Image, side: 26.0, ink: l.accent, under: l.tint }
-        Mark { icon: .Info, side: 16.0, ink: 0xf5d58c, under: l.toast }, Mark { icon: .Check, side: 16.0, ink: 0xf5d58c, under: l.toast }, Mark { icon: .Alert, side: 16.0, ink: 0xf5d58c, under: l.toast }
+        toast_mark(l, .Info), toast_mark(l, .Good), toast_mark(l, .Bad)
         Mark { icon: .Resize, side: 13.0, ink: l.dim, under: l.chrome }
     ]
 }

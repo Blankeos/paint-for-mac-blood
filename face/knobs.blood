@@ -179,7 +179,7 @@ priv fn App.option_knobs(a: App, mut out: Vec<Knob>, wide: |str, f32, u8| -> f32
         let has = a.c.has_selection()
         let x = b.label
         out.push(Knob { key: "all", x, y: 166.5, w: 72.03, h: 23.0, label: "Select all", size: 10.5, wear: .Soft, tap: .Do(.SelectAll) })
-        out.push(Knob { key: "clear-area", x: x + 76.03, y: 166.5, w: 72.03, h: 23.0, label: "Clear area", size: 10.5, wear: .Soft, off: !has, ink: .Some(l.ink), dim: 0.45, tap: .Do(.ClearPicked) })
+        out.push(Knob { key: "clear-area", x: x + 76.03, y: 166.5, w: 72.03, h: 23.0, label: "Clear area", size: 10.5, wear: .Soft, off: !has, ink: .Some(l.ink), dim: 1.0, tap: .Do(.ClearPicked) })
         let more: [(str, Icon, Act, str); 6] = [
             ("turn-left", .RotateCcw, .Left, "Rotate left 90° (selection or image)"), ("turn-right", .RotateCw, .Right, "Rotate right 90° (selection or image)")
             ("flip-across", .FlipHorizontal, .Across, "Flip horizontally (selection or image)"), ("flip-down", .FlipVertical, .Down, "Flip vertically (selection or image)")
