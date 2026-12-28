@@ -59,6 +59,21 @@ priv fn straight(c: u32) -> u32 {
     rgba(std.num.min<u32>((red_of(c) * 255 + h) / a, 255), std.num.min<u32>((green_of(c) * 255 + h) / a, 255), std.num.min<u32>((blue_of(c) * 255 + h) / a, 255), a)
 }
 
+/// Whether a row is of one colour, and whether nothing in it can be seen through.
+@overflow(wrap)
+priv fn row_facts(row: [u32]) -> (bool, bool) {
+    let (differs, all) = (0u32, 0xffffffffu32)
+    let c = row[0]
+    for x in 0..row.len() { differs |= row[x] ^ c; all &= row[x] }
+    (differs == 0, all >> 24 == 255)
+}
+
+/// Whether all the rows from `from` to `to` are the same single colour.
+priv fn same_rows(mid: Vec<u32>, plain: Vec<bool>, w: u64, from: u64, to: u64) -> bool {
+    for r in from..to { if !plain[r] || mid[r * w] != mid[from * w] { return false } }
+    true
+}
+
 /// `a` of a picture grown or shrunk by `k`, with pixels that blend.
 @overflow(wrap)
 priv fn blended(src: Pix, k: f64, a: Area) -> Pix {
@@ -66,11 +81,38 @@ priv fn blended(src: Pix, k: f64, a: Area) -> Pix {
     let down = taps_of(a.y, a.h, k, src.h)
     let y0 = down.first[0].to_u64()
     let y1 = std.num.min<u64>(down.first[a.h - 1].to_u64() + down.each, src.h)
+    let x0 = across.first[0].to_u64()
+    let x1 = std.num.min<u64>(across.first[a.w - 1].to_u64() + across.each, src.w)
+    // Pictures have a lot of plain paper: a row of one colour stays one, and rows without anything see-through need no care for it.
+    let plain: Vec<bool> = []
+    let opaque = true
+    for y in y0..y1 {
+        let row: [u32] = src.px.view_of()[y * src.w + x0..y * src.w + x1]
+        let (one, all) = row_facts(row)
+        plain.push(one)
+        opaque = opaque && all
+    }
     // Across first: every source row this needs, already as wide as the result.
     let mid: Vec<u32> = Vec.filled<u32>(a.w * (y1 - y0), 0)
     for y in y0..y1 {
         let from: [u32] = src.px.view_of()[y * src.w..(y + 1) * src.w]
         let to: [u32] = mid.slice_mut((y - y0) * a.w, (y - y0 + 1) * a.w)
+        if plain[y - y0] { fill_row(mut to, premul(from[x0])); continue }
+        if opaque {
+            for x in 0..to.len() {
+                let s = across.first[x].to_u64()
+                let (rb, ga) = (0x800080u32, 0x800080u32)
+                for j in 0..across.each {
+                    let w = across.share[x * across.each + j]
+                    if w == 0 { continue }
+                    let c = from[s + j]
+                    rb += (c & 0xff00ff) * w
+                    ga += ((c >> 8) & 0xff00ff) * w
+                }
+                to[x] = ((rb >> 8) & 0xff00ff) | (ga & 0xff00ff00)
+            }
+            continue
+        }
         for x in 0..to.len() {
             let s = across.first[x].to_u64()
             let (rb, ga) = (0x800080u32, 0x800080u32)
@@ -88,6 +130,8 @@ priv fn blended(src: Pix, k: f64, a: Area) -> Pix {
     let sum_rb: Vec<u32> = Vec.filled<u32>(a.w, 0)
     let sum_ga: Vec<u32> = Vec.filled<u32>(a.w, 0)
     for y in 0..a.h {
+        let first = down.first[y].to_u64() - y0
+        if same_rows(mid, plain, a.w, first, std.num.min<u64>(first + down.each, y1 - y0)) { fill_row(mut out.px.slice_mut(y * a.w, (y + 1) * a.w), straight(mid[first * a.w])); continue }
         fill_row(mut sum_rb.slice_mut(0, a.w), 0x800080)
         fill_row(mut sum_ga.slice_mut(0, a.w), 0x800080)
         let rb: [u32] = sum_rb.slice_mut(0, a.w)
@@ -100,7 +144,7 @@ priv fn blended(src: Pix, k: f64, a: Area) -> Pix {
             for x in 0..rb.len() { let c = from[x]; rb[x] += (c & 0xff00ff) * w; ga[x] += ((c >> 8) & 0xff00ff) * w }
         }
         let to: [u32] = out.px.slice_mut(y * a.w, (y + 1) * a.w)
-        for x in 0..to.len() { to[x] = straight(((rb[x] >> 8) & 0xff00ff) | (ga[x] & 0xff00ff00)) }
+        if opaque { for x in 0..to.len() { to[x] = ((rb[x] >> 8) & 0xff00ff) | (ga[x] & 0xff00ff00) } } else { for x in 0..to.len() { to[x] = straight(((rb[x] >> 8) & 0xff00ff) | (ga[x] & 0xff00ff00)) } }
     }
     out
 }
