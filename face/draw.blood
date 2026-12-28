@@ -375,8 +375,8 @@ pub fn fitted(mut v: ui.View<Msg>, text: str, size: f32, face: u8, width: f32) -
     let font = type_of(size, face)
     if v.measure_text(text, font) <= width { return text.clone() }
     let end = text.len()
-    while end > 0 { end = before(text, end); let s = "${text[0..end]}…"; if v.measure_text(s, font) <= width { return s } }
-    "…"
+    while end > 0 { end = before(text, end); let s = "${text[0..end]}..."; if v.measure_text(s, font) <= width { return s } }
+    "..."
 }
 
 // ---- Menus
@@ -386,7 +386,7 @@ pub struct Line { label: str, keys: str = "", act: Act = .Fit, off: bool = false
 /// The lines of a menu. One without words is a line between others.
 pub fn App.menu_lines(a: App, m: u64) -> Vec<Line> {
     match m {
-        0 => [Line { label: "New", keys: "⌘N", act: .New }, Line { label: "Open…", keys: "⌘O", act: .Open }, Line { label: "" }, Line { label: "Export PNG…", keys: "⌘S", act: .Export }]
+        0 => [Line { label: "New", keys: "⌘N", act: .New }, Line { label: "Open...", keys: "⌘O", act: .Open }, Line { label: "" }, Line { label: "Export PNG...", keys: "⌘S", act: .Export }]
         1 => [
             Line { label: "Undo", keys: "⌘Z", act: .Undo, off: !a.c.doc.history.can_undo() }, Line { label: "Redo", keys: "⌘⇧Z", act: .Redo, off: !a.c.doc.history.can_redo() }, Line { label: "" }
             Line { label: "Cut", keys: "⌘X", act: .Cut }, Line { label: "Copy", keys: "⌘C", act: .Copy }, Line { label: "Paste", keys: "⌘V", act: .Paste }, Line { label: "" }
