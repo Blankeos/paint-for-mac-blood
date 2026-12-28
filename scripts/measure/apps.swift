@@ -31,7 +31,7 @@ let look = unsafeBitCast(dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage")
 func drawn(_ w: CGWindowID) -> Bool {
     guard let im = look(.null, 8, w, 1)?.takeRetainedValue(), let d = im.dataProvider?.data, let p = CFDataGetBytePtr(d) else { return false }
     let k = im.width / 1220, x = 654 * k
-    for y in stride(from: 80 * k, to: 150 * k, by: k) { let c = p + y * im.bytesPerRow + x * 4; if c[2] > 200 && c[1] < 70 && c[0] < 80 { return true } }
+    for y in stride(from: 60 * k, to: 150 * k, by: k) { let c = p + y * im.bytesPerRow + x * 4; if c[2] > 200 && c[1] < 70 && c[0] < 80 { return true } }
     return false
 }
 func middle(_ x: [Double]) -> Double { let s = x.sorted(); return s[s.count / 2] }
