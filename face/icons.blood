@@ -183,7 +183,7 @@ pub fn sign(n: u64, dark: bool, under: u32) -> Vec<u32> {
                 let p = spin(px, py, 0.0 - tilt)
                 let low = spin(px, py, 0.0 - tilt)
                 shade += (1.0 - (round_box(low.x, low.y - 1.0, 11.0, 6.0) + 1.0) / 2.0).max(0.0).min(1.0) * 0.16
-                if round_box(p.x, p.y, 11.0, 6.0) > 0.0 { continue }
+                if round_box(p.x, p.y, 10.85, 6.0) > 0.0 { continue }
                 let c = mixed(a, b, clamp_to((p.x + p.y + 22.0) / 44.0, 0.0, 1.0))
                 if dark && p.y < -10.0 { c = mixed(c, 0xffffff, 0.35) }
                 let (ix, iy) = ((p.x + 7.5) / 15.0 * 96.0, (p.y + 7.5) / 15.0 * 96.0)

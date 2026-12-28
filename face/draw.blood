@@ -15,6 +15,20 @@ pub fn write_end(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: f
 /// Words with their middle at `x`.
 pub fn write_mid(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: f32, face: u8, c: ui.Color) { let w = v.measure_text(text, type_of(size, face)); write(mut v, x - w / 2.0, y, h, text, size, face, c) }
 
+/// Words with room between their letters. Says where they end.
+pub fn spaced(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: f32, face: u8, c: ui.Color, gap: f32) -> f32 {
+    let i: u64 = 0
+    let n: f32 = 0.0
+    while i < text.len() {
+        let next = after(text, i)
+        write(mut v, x + v.measure_text(text[0..i], type_of(size, face)) + gap * n, y, h, text[i..next], size, face, c)
+        i = next
+        n += 1.0
+    }
+    x + v.measure_text(text, type_of(size, face)) + gap * n
+}
+pub fn spaced_mid(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: f32, face: u8, c: ui.Color, gap: f32) { let w = v.measure_text(text, type_of(size, face)) + gap * text.len().to_f32(); let _ = spaced(mut v, x - w / 2.0, y, h, text, size, face, c, gap) }
+
 /// An icon that was loaded beforehand.
 pub fn draw_icon(mut v: ui.View<Msg>, a: App, key: str, x: f32, y: f32, m: Mark, strength: f32) {
     let .Some(id) = a.art.find(m) else { return }
@@ -28,8 +42,8 @@ pub fn draw_window(mut v: ui.View<Msg>, a: App) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(a.look.chrome)) }) }) { mut v =>
         draw_ground(mut v, a)
         draw_stage(mut v, a)
-        for k in knobs_in(mut v, a) { draw_knob(mut v, a, k) }
         draw_colours(mut v, a)
+        for k in knobs_in(mut v, a) { draw_knob(mut v, a, k) }
         draw_slider(mut v, a)
         draw_marks(mut v, a)
         if a.prefs.layers { draw_layers(mut v, a) }
@@ -47,14 +61,11 @@ priv fn draw_ground(mut v: ui.View<Msg>, a: App) {
     let doc: view Doc = a.c.doc
     // The title.
     let name = if doc.name.trim().len() == 0 { "Untitled" } else { doc.name.clone() }
-    let wide = v.measure_text(name, type_of(12.0, HALF)) - 0.005 * 12.0 * name.len().to_f32()
-    let most = (w - 220.0).max(60.0)
-    let _ = v.paint_text(name, ui.PaintText { at: ui.Rect.new(39.0, 7.59, 900.0, 16.8), color: ink, font: ui.Font { letter_spacing: -0.06, ..type_of(12.0, HALF) } })
+    let end = spaced(mut v, 39.0, 7.59, 16.8, fitted(mut v, name, 12.0, HALF, (w - 220.0).max(60.0)), 12.0, HALF, ink, -0.06)
     let sub = "- ${APP}"
-    let sub_x = 39.0 + wide.min(most) + 4.0
-    let _ = v.paint_text(sub, ui.PaintText { at: ui.Rect.new(sub_x, 7.59, 900.0, 16.8), color: dim, font: ui.Font { letter_spacing: 0.12, ..type_of(12.0, REGULAR) } })
+    let sub_end = spaced(mut v, end + 4.0, 7.59, 16.8, sub, 12.0, REGULAR, dim, 0.12)
     if doc.dirty() {
-        let x = sub_x + v.measure_text(sub, type_of(12.0, REGULAR)) + 0.12 * sub.len().to_f32() + 8.0
+        let x = sub_end + 8.0
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 2.0, 11.0, 10.0, 10.0), fill: hue(if l.dark { mixed(l.chrome, l.accent, 0.17) } else { l.tint }), radius: 5.0 })
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 13.0, 6.0, 6.0), fill: hue(l.accent), radius: 3.0 })
     }
@@ -66,8 +77,8 @@ priv fn draw_ground(mut v: ui.View<Msg>, a: App) {
     round(mut v, 8.0, 68.0, w - 16.0, 88.0, 8.0, hue(l.panel), hue(l.edge))
     for x in [102.0f32, 173.0, 272.0, 327.0, 426.0, 525.0] { block(mut v, x, 79.0, 1.0, 56.0, soft) }
     let names: [(str, f32); 7] = [("Clipboard", 59.49), ("Image", 137.99), ("Tools", 223.0), ("Brushes", 300.0), ("Shapes", 377.0), ("Transform", 476.0), ("Layers", w - 45.0)]
-    for (n, x) in names { write_mid(mut v, x, 137.5, 14.0, n, 10.0, REGULAR, dim) }
-    write(mut v, 534.0, 137.5, 14.0, "Colors", 10.0, REGULAR, dim)
+    for (n, x) in names { spaced_mid(mut v, x, 137.0, 14.0, n, 10.0, REGULAR, dim, 0.1) }
+    let _ = spaced(mut v, 534.0, 137.0, 14.0, "Colors", 10.0, REGULAR, dim, 0.1)
     // The options of the tool.
     round(mut v, 8.0, 162.0, w - 16.0, 32.0, 6.0, hue(l.panel), hue(l.edge))
     let b = bar_in(mut v, a)
@@ -84,7 +95,7 @@ priv fn draw_ground(mut v: ui.View<Msg>, a: App) {
     // The line at the bottom.
     let y = h - FOOT + 6.3
     let size = "${doc.w} × ${doc.h} px"
-    let x = 28.0f32
+    let x = 27.0f32
     write(mut v, x, y, 15.4, size, 11.0, REGULAR, dim)
     x += v.measure_text(size, type_of(11.0, REGULAR)) + 14.0
     let ground = if doc.white { "White background" } else { "Transparent background" }
@@ -94,7 +105,7 @@ priv fn draw_ground(mut v: ui.View<Msg>, a: App) {
     write(mut v, x, y, 15.4, bytes, 11.0, REGULAR, dim)
     x += v.measure_text(bytes, type_of(11.0, REGULAR)) + 14.0
     let place = if a.c.under_pointer() is .Some((px, py)) { "X ${px} Y ${py}" } else { "X — Y —" }
-    let _ = v.paint_text(place, ui.PaintText { at: ui.Rect.new(x, y, 300.0, 15.4), color: dim, font: ui.Font { letter_spacing: 0.11, tabular_digits: true, ..type_of(11.0, REGULAR) } })
+    let _ = spaced(mut v, x, y, 15.4, place, 11.0, REGULAR, dim, 0.11)
 }
 
 /// The icons that are only there to be seen, and the frames around joined buttons.
@@ -150,7 +161,7 @@ priv fn joined(mut v: ui.View<Msg>, key: str, x: f32, w: f32, at: [f32], l: Look
 pub fn Knob.mark(k: Knob, l: Look, hot: bool) -> Option<Mark> {
     let .Some(icon) = k.icon else { return .None }
     let c = k.coat(l)
-    .Some(Mark { icon, side: k.side, ink: if hot { c.hot_ink } else { c.ink }, under: if hot { c.hot } else { c.ground } })
+    .Some(Mark { icon, side: k.side, ink: if k.off { mixed(c.ground, c.ink, k.dim.to_f64()) } else if hot { c.hot_ink } else { c.ink }, under: if hot { c.hot } else { c.ground } })
 }
 
 pub fn draw_knob(mut v: ui.View<Msg>, a: App, k: Knob) {
@@ -160,18 +171,19 @@ pub fn draw_knob(mut v: ui.View<Msg>, a: App, k: Knob) {
         let id = v.scope_id().child("press")
         let open = if k.tap is .Menu(m) { a.menu == .Some(m) } else { false }
         let hot = !k.off && v.is_hovered(id)
-        let show: f32 = if k.off { k.dim } else { 1.0 }
+        let ink = if k.off { mixed(c.ground, c.ink, k.dim.to_f64()) } else { c.ink }
+        let edge = if k.off && c.edge.is_some() { mixed(c.ground, c.edge ?? 0, k.dim.to_f64()) } else { c.edge ?? 0 }
         let clear = c.clear && !open
         let font = if k.label.len() == 0 { type_of(0.0, REGULAR) } else if k.pad.is_some() { type_of(k.size, k.face) } else { ui.Font.aligned(k.size, k.face, .Center) }
         let style = v.style(ui.Style {
             bg: .Some(if clear { ui.Color.clear() } else { hue(if open { l.press } else { c.ground }) }), hover_bg: .Some(if k.off { ui.Color.clear() } else { hue(if open { l.press } else { c.hot }) }), pressed_bg: .Some(if k.off { ui.Color.clear() } else { hue(if open { l.press } else { c.held }) })
-            color: .Some(hue(c.ink)), hover_color: .Some(hue(c.hot_ink)), pressed_color: .Some(hue(c.hot_ink)), radius: if k.wear == .Joined { 0.0 } else { 4.0 }
-            border_w: if c.edge.is_some() { 1.0 } else { 0.0 }, border: .Some(if c.edge is .Some(e) { hue(e) } else { ui.Color.clear() })
-            font, pad: ui.Insets { left: k.pad ?? 0.0, top: 0.0, right: 0.0, bottom: 0.0 }, opacity: show
+            color: .Some(hue(ink)), hover_color: .Some(hue(if k.off { ink } else { c.hot_ink })), pressed_color: .Some(hue(if k.off { ink } else { c.hot_ink })), radius: if k.wear == .Joined { 0.0 } else { 4.0 }
+            border_w: if c.edge.is_some() { 1.0 } else { 0.0 }, border: .Some(if c.edge.is_some() { hue(edge) } else { ui.Color.clear() })
+            font, pad: ui.Insets { left: k.pad ?? 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
         })
         v.button_box("press", if k.label.len() > 0 { k.label } else { k.tip }, .Fixed { pt: k.w }, .Fixed { pt: k.h }, style, if k.off { .None } else { .Tap(k.tap) })
         if k.tap is .Menu(m) { if a.menu.is_some() && a.menu != .Some(m) { v.on_input { move e => if e.kind is .Move { .Send(.Tap(.MenuOver(m))) } else { .Pass } } } }
-        if k.mark(l, hot) is .Some(m) { draw_icon(mut v, a, "icon", k.icon_x ?? (k.w - k.side) / 2.0, (k.h - k.side) / 2.0, m, show) }
+        if k.mark(l, hot) is .Some(m) { draw_icon(mut v, a, "icon", k.icon_x ?? (k.w - k.side) / 2.0, (k.h - k.side) / 2.0, m, 1.0) }
     }
 }
 
@@ -196,7 +208,6 @@ priv fn draw_colours(mut v: ui.View<Msg>, a: App) {
             }
         }
     }
-    // The button between them lies on top.
     for i in 0..PALETTE.len() {
         let (name, c) = PALETTE[i]
         let (x, y) = (582.0 + (i % 10).to_f32() * 20.0, 82.5 + (i / 10).to_f32() * 20.0)
@@ -206,8 +217,8 @@ priv fn draw_colours(mut v: ui.View<Msg>, a: App) {
                 let (one, two) = (a.prefs.color == c, a.prefs.second == c)
                 let hot = v.is_hovered(id)
                 if hot && !one { ring(mut v, 11.0, 2.0, hue(l.line)) }
-                if one { ring(mut v, 12.0, 2.0, hue(l.accent)) }
-                if two { if !hot && !one { ring(mut v, 11.0, 1.0, hue(l.accent)) }; ring(mut v, 10.0, 1.0, hue(l.dim)); ring(mut v, 9.0, 1.0, hue(l.panel)) }
+                if one { ring(mut v, 11.0, 2.0, hue(l.accent)) }
+                if two { if !hot && !one { ring(mut v, 10.0, 1.0, hue(l.accent)) }; ring(mut v, 9.8, 0.8, hue(l.dim)); ring(mut v, 9.0, 1.0, hue(l.panel)) }
                 round(mut v, 4.0, 4.0, 16.0, 16.0, 8.0, hue(c), rim(l, c, l.ring))
                 v.stack("room", at_box(4.0, 4.0)) { mut v =>
                     v.button_box("press", name, .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 }, v.style(quiet()), .Tap(.Paint { rgb: c, second: false }))
@@ -232,14 +243,14 @@ priv fn slider(mut v: ui.View<Msg>, a: App, key: str, which: Slide, x: f32, y: f
     let held = a.held == .Some(which)
     v.stack(key, at_box(x, y)) { mut v =>
         v.stack("track", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 18.0 } }) { mut v =>
-            let mid = 8.0 + (w - 16.0) * at
+            let mid = 7.0 + (w - 14.0) * at
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.5, w, 3.0), fill: hue(l.line), radius: 1.5 })
-            if at > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.5, mid, 3.0), fill: hue(l.accent), radius: 1.5 }) }
+            if which == .Layer { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.5, mid, 3.0), fill: hue(l.accent), radius: 1.5 }) }
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 8.0, 1.0, 16.0, 16.0), fill: hue(l.panel), radius: 8.0, border_w: 1.0, border_color: hue(l.accent) })
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 5.0, 4.0, 10.0, 10.0), fill: hue(l.accent), radius: 5.0 })
             v.rect("hand", ui.Box { w: .Fill, h: .Fill })
             v.on_input { move e =>
-                let to = clamp_to((e.x.to_f64() - 8.0) / (w.to_f64() - 16.0), 0.0, 1.0)
+                let to = clamp_to((e.x.to_f64() - 7.0) / (w.to_f64() - 14.0), 0.0, 1.0)
                 match e.kind {
                     .Down { button: .Left, .. } => .Send(.Tap(.Slide { which, to, held: true }))
                     .Move => if held { .Send(.Tap(.Slide { which, to, held: true })) } else { .Pass }
@@ -320,7 +331,7 @@ priv fn draw_row(mut v: ui.View<Msg>, a: App, i: u64) {
                     // The whole picture fits, as large as it goes.
                     let k = (50.0 / doc.w.to_f32()).min(38.0 / doc.h.to_f32())
                     let (tw, th) = (doc.w.to_f32() * k, doc.h.to_f32() * k)
-                    v.stack("small", at_box((50.0 - tw) / 2.0, (38.0 - th) / 2.0)) { mut v => v.image("it", ui.Size { w: tw, h: th }, t.image) }
+                    v.stack("small", at_box((50.0 - tw) / 2.0, (39.0 - th) / 2.0)) { mut v => v.image("it", ui.Size { w: tw, h: th }, t.image) }
                 } }
             }
             v.decorative()
