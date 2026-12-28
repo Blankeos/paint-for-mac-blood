@@ -34,7 +34,7 @@ Time from start to end:
 
 An Apple M6 with 16 GB, macOS 27.2, December 2026. The original is commit `01e3d40`, built with `tauri build --bundles app`. The window is 1220 × 820 points.
 
-The Mac was busy with other work the whole time (a load of 12 to 20 on 12 cores), so each number is the median of five runs, the two apps taking turns. On an idle Mac both would be faster.
+The Mac was busy with other work the whole time (a load of 12 to 20 on 12 cores), so each number is the median of five runs, the two apps taking turns. Expect lower numbers on an idle one.
 
 "Small" is the 800 × 600 canvas both apps open with. "Large" is 3,000 × 2,000, the most either allows, with four layers and a stroke on each.
 
@@ -50,13 +50,13 @@ Work done after a change is in it too. Both apps make a PNG in the background af
 
 **Opening** starts the app the way the Finder does. "Window" is when macOS lists the window, "ready" when the red of the palette is on the screen. The apps had been opened before, so their files were in memory.
 
-**Memory** is the footprint Activity Monitor shows, added up over the app and the helpers macOS starts for it. Just opened, the original has three WebKit processes (59 MB of its 94) and two small system ones. This app has two system helpers (18 MB of its 82), which macOS starts for any app with text fields and menus.
+**Memory** is the footprint Activity Monitor shows, added up over the app and the helpers macOS starts for it. Just opened, the original has three WebKit processes (59 MB of its 94) and two small system ones. This app has two system helpers (18 MB of its 82) that macOS starts for it.
 
 ## What was not measured
 
 - **From hand to screen.** It needs a camera or a sensor on the screen, and the original offers no way to know when a picture reached it.
 - **The graphics chip's own time.** WebKit does not say.
-- **The original's steps inside Tauri.** Its page ran in a web view like Tauri's, off screen, driven by a script. So is its memory with the large canvas. Opening, memory just after it and sizes are of the real app. This app's steps ran off screen too, without a window; its memory is of the real app both times.
+- **The original's steps inside Tauri.** Its page ran in a web view like Tauri's, off screen, driven by a script. Its memory with the large canvas was read there too, without the Tauri shell around it. Opening, memory just after it and sizes are of the real app. This app's steps ran off screen too, without a window; its memory is of the real app both times.
 
 ## Why it differs
 
