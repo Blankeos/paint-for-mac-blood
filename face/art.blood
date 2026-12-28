@@ -1,0 +1,65 @@
+/// The pictures the window shows: icons, small views of the layers, and the picture itself in tiles.
+namespace paint
+
+/// One icon as it was asked for.
+@derive(Copy, Eq, Show) pub struct Mark { icon: Icon, side: f32, ink: u32, under: u32 }
+
+pub struct Inked { mark: Mark, image: ui.ImageId }
+
+/// The small view of a layer.
+pub struct Thumb { layer: u64, rev: u64, w: u64, h: u64, image: ui.ImageId }
+
+/// One square of the picture on the screen: an image, or one colour.
+pub struct Tile { image: ui.ImageId, flat: Option<u32> = .None, w: u64 = 0, h: u64 = 0, old: bool = true }
+
+/// The part of the picture that shows, at the size it was drawn for.
+pub struct Board { k: f64 = 0.0, wide: u64 = 0, tall: u64 = 0, tiles: Map<(u64, u64), Tile> = Map.new(), last: Overlay = Overlay {}, white: bool = true }
+
+pub struct Art {
+    icons: Vec<Inked>
+    sign: ui.ImageId
+    wheel: ui.ImageId
+    /// The squares behind the small views of layers.
+    checks: ui.ImageId
+    dark: Option<bool> = .None
+    px: f64 = 0.0
+    thumbs: Vec<Thumb>
+    board: Board = Board {}
+}
+
+pub fn Art.new() -> Art { Art { icons: [], sign: ui.ImageId.none(), wheel: ui.ImageId.none(), checks: ui.ImageId.none(), thumbs: [] } }
+
+pub fn Art.find(x: Art, m: Mark) -> Option<ui.ImageId> { for i in x.icons { if i.mark == m { return .Some(i.image) } }; .None }
+
+/// How many images may be on the screen's side for small views, so that the picture always has room for its tiles.
+pub const THUMBS_MOST: u64 = 40
+
+/// A small view of a picture, sixteen looks for each pixel.
+pub fn Pix.small(p: Pix, w: u64, h: u64) -> Pix {
+    let out = Pix.new(w, h, CLEAR)
+    for y in 0..h {
+        for x in 0..w {
+            let (r, g, b, al) = (0u32, 0u32, 0u32, 0u32)
+            for s in 0..16u64 {
+                let c = p.at((x * 4 + s % 4) * p.w / (w * 4), (y * 4 + s / 4) * p.h / (h * 4))
+                let k = alpha_of(c)
+                r += red_of(c) * k
+                g += green_of(c) * k
+                b += blue_of(c) * k
+                al += k
+            }
+            if al > 0 { out.put(x, y, rgba((r + al / 2) / al, (g + al / 2) / al, (b + al / 2) / al, al / 16)) }
+        }
+    }
+    out
+}
+
+/// The bytes of pixels, as the screen and the clipboard take them.
+pub fn bytes_of_pixels(px: [u32]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled<u8>(px.len() * 4, 0)
+    let whole = px.len() / 4 * 4
+    let i: u64 = 0
+    { let to: [u8] = out.slice_mut(0, px.len() * 4); while i < whole { std.simd.u32x4.store(std.simd.u32x4.load_slice(px, i), mut to, i * 4); i += 4 } }
+    while i < px.len() { let c = px[i]; for s in 0..4u64 { out[i * 4 + s] = ((c >> (s * 8).to_u32()) & 255).to_u8() }; i += 1 }
+    out
+}
