@@ -108,7 +108,7 @@ pub fn App.refresh_icons(mut a: App, mut sh: ui.Window) -> bool needs { ui.Windo
     for m in want { if a.art.find(m).is_none() && !new.contains(m) { new.push(m) } }
     for m in new {
         let n = round_up(m.side.to_f64() * a.px).to_u64()
-        let px = inked(m.icon.cover(n), m.ink, m.under)
+        let px = inked(if m.turn == 0 { m.icon.cover(n) } else { turned(m.icon.cover(n * 4), n, m.turn.to_f64() * PI / 180.0) }, m.ink, m.under)
         a.art.icons.push(Inked { mark: m, image: sh.upload_image(bytes_of_pixels(px.view_of()).view_of(), n, n) })
         changed = true
     }

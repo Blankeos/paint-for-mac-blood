@@ -156,6 +156,24 @@ pub fn evened(under: u32, ink: u32) -> Vec<u8> {
     out
 }
 
+/// `cover`, four times as big as it is needed, turned around its middle and made as small as it should be.
+pub fn turned(cover: Vec<u8>, n: u64, turn: f64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let big = (n * 4).to_f64()
+    for y in 0..n {
+        for x in 0..n {
+            let sum: u64 = 0
+            for s in 0..16u64 {
+                let p = spin((x * 4 + s % 4).to_f64() + 0.5 - big / 2.0, (y * 4 + s / 4).to_f64() + 0.5 - big / 2.0, 0.0 - turn)
+                let (px, py) = (p.x + big / 2.0, p.y + big / 2.0)
+                if px >= 0.0 && py >= 0.0 && px < big && py < big { sum += cover[py.to_u64() * n * 4 + px.to_u64()].to_u64() }
+            }
+            out.push((sum / 16).to_u8())
+        }
+    }
+    out
+}
+
 /// A picture of one ink, for the ground it is going to lie on.
 pub fn inked(cover: Vec<u8>, ink: u32, under: u32) -> Vec<u32> {
     let even = evened(under, ink)

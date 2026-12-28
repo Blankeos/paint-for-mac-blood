@@ -164,7 +164,6 @@ priv fn draw_ground_choice(mut v: ui.View<Msg>, a: App) {
                 if white { block(mut v, w - 1.0, 0.0, 1.0, 26.0, hue(l.line)) }
                 round(mut v, lead, 6.0, 14.0, 14.0, 4.0, hue(l.field), hue(l.line))
                 write(mut v, lead + 21.0, 5.3, 15.4, label, 11.0, HALF, ink)
-                if !white { for (cx, cy) in [(1.0f32, 1.0f32), (7.0, 7.0)] { block(mut v, lead + cx, 6.0 + cy, 6.0, 6.0, hue(if l.dark { 0x4a4a4a } else { 0xd8d8d8 })) } }
                 v.decorative()
             }
         }

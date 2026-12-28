@@ -1,8 +1,8 @@
 /// The pictures the window shows: icons, small views of the layers, and the picture itself in tiles.
 namespace paint
 
-/// One icon as it was asked for.
-@derive(Copy, Eq, Show) pub struct Mark { icon: Icon, side: f32, ink: u32, under: u32 }
+/// One icon as it was asked for, turned by whole degrees.
+@derive(Copy, Eq, Show) pub struct Mark { icon: Icon, side: f32, ink: u32, under: u32, turn: u16 = 0 }
 
 pub struct Inked { mark: Mark, image: ui.ImageId }
 

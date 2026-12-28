@@ -67,7 +67,29 @@ priv fn dashes(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, wide: f
 
 // ---- What is picked
 
+/// How much room there is around what is picked, for its handles and their shadows.
 priv const ROOM: f32 = 44.0
+
+/// A dashed line from `a` to `b`: a dash and a gap of three points each.
+priv fn march(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, ink: ui.Color) { c.line(a, b, ui.canvas.StrokeStyle { width: 1.5, ink, dash_period: 6.0, dash_duty: 0.5, caps: ui.CAP_DASH }) }
+
+/// A small square with round corners, turned by `turn` around its middle.
+priv fn nut(mut c: ui.canvas.Ctx, mid: ui.canvas.Pt, r: f32, turn: f32, fill: ui.Color, edge: ui.Color) {
+    let q = r - 0.75
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink: edge }
+    c.line(spun(mid, 0.0 - q, 0.0, turn), spun(mid, q, 0.0, turn), ui.canvas.StrokeStyle { width: q * 2.0, ink: fill })
+    let e = q - 1.25
+    for i in 0..4u64 {
+        let quarter = turn + i.to_f32() * 1.5707963
+        c.line(spun(mid, 0.0 - e, 0.0 - q, quarter), spun(mid, e, 0.0 - q, quarter), st)
+        c.arc(spun(mid, e, 0.0 - e, quarter), 1.25, quarter - 1.5707963, quarter, st)
+    }
+}
+
+/// The point `x`, `y` away from `mid`, turned around it.
+priv fn spun(mid: ui.canvas.Pt, x: f32, y: f32, turn: f32) -> ui.canvas.Pt { let (s, k) = (turn.sin(), turn.cos()); ui.canvas.Pt.new(mid.x + x * k - y * s, mid.y + x * s + y * k) }
+
+priv fn turner_mark(l: Look, turn: f64) -> Mark { Mark { icon: .RotateCw, side: 13.0, ink: l.on_accent, under: l.accent, turn: ((round_up(degrees(turn)).to_i64() % 360 + 360) % 360).to_u16() } }
 
 priv fn draw_box(mut v: ui.View<Msg>, a: App) {
     let c: view Canvas = a.c
@@ -75,45 +97,49 @@ priv fn draw_box(mut v: ui.View<Msg>, a: App) {
     let l: view Look = a.look
     let m = c.to_view(Pt { x: t.cx, y: t.cy })
     let (w, h) = ((t.w * c.zoom).max(1.0).to_f32(), (t.h * c.zoom).max(1.0).to_f32())
-    let (x, y) = (m.x.to_f32() - w / 2.0, m.y.to_f32() - h / 2.0)
     let accent = hue(l.accent)
     let drawing = c.mode is .Marquee { .. }
-    let held = c.mode is .Drag { .. }
-    let at = if held || a.c.pointer.is_none() { Grip.None } else { c.grip(c.pointer_view) }
-    placed(mut v, "box", x - ROOM, y - ROOM, w + ROOM * 2.0, h + ROOM * 2.0) { mut v =>
-        v.stack("turned", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { rotation: degrees(t.angle).to_f32() }) }) { mut v =>
-            let (x0, y0, x1, y1) = (ROOM, ROOM, ROOM + w, ROOM + h)
-            if c.lifted.is_some() {
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 - 1.0, y0 - 1.0, w + 2.0, h + 2.0), fill: ui.Color.clear(), border_w: 1.0, border_color: ui.Color.with_alpha(hue(l.panel), 0.78) })
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0, y0, w, h), fill: ui.Color.clear(), border_w: 1.0, border_color: accent })
+    let at = if c.mode is .Drag { .. } || a.c.pointer.is_none() { Grip.None } else { c.grip(c.pointer_view) }
+    let turn = t.angle.to_f32()
+    // Half of the square room it may turn in.
+    let half = (w * w + h * h).sqrt() / 2.0 + ROOM
+    let lifted = c.lifted.is_some()
+    placed(mut v, "box", m.x.to_f32() - half, m.y.to_f32() - half, half * 2.0, half * 2.0) { mut v =>
+        let mid = ui.canvas.Pt.new(half, half)
+        let (ex, ey) = (w / 2.0, h / 2.0)
+        if lifted && turn == 0.0 {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(half - ex - 1.0, half - ey - 1.0, w + 2.0, h + 2.0), fill: ui.Color.clear(), border_w: 1.0, border_color: ui.Color.with_alpha(hue(l.panel), 0.78) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(half - ex, half - ey, w, h), fill: ui.Color.clear(), border_w: 1.0, border_color: accent })
+        } else {
+            v.canvas_static("edge", ui.Size { w: half * 2.0, h: half * 2.0 }) { mut c =>
+                let i: f32 = 0.5
+                let corner: [ui.canvas.Pt; 4] = [spun(mid, i - ex, i - ey, turn), spun(mid, ex - i, i - ey, turn), spun(mid, ex - i, ey - i, turn), spun(mid, i - ex, ey - i, turn)]
+                let far: [ui.canvas.Pt; 4] = [spun(mid, 0.0 - i - ex, 0.0 - i - ey, turn), spun(mid, ex + i, 0.0 - i - ey, turn), spun(mid, ex + i, ey + i, turn), spun(mid, 0.0 - i - ex, ey + i, turn)]
+                if lifted { for k in 0..4u64 { c.line(far[k], far[(k + 1) % 4], ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.with_alpha(hue(l.panel), 0.78) }) } }
+                // Every side starts at the left or the top.
+                for (from, to) in [(0u64, 1u64), (3, 2), (0, 3), (1, 2)] { if lifted { c.line(corner[from], corner[to], ui.canvas.StrokeStyle { width: 1.0, ink: accent }) } else { march(mut c, corner[from], corner[to], accent) } }
             }
-            if c.lifted.is_none() {
-                v.canvas_static("edge", ui.Size { w: w + ROOM * 2.0, h: h + ROOM * 2.0 }) { mut c =>
-                    dashes(mut c, x0, y0 + 0.5, x1, y0 + 0.5, 1.0, 4.0, 0.62, accent)
-                    dashes(mut c, x0, y1 - 0.5, x1, y1 - 0.5, 1.0, 4.0, 0.62, accent)
-                    dashes(mut c, x0 + 0.5, y0, x0 + 0.5, y1, 1.0, 4.0, 0.62, accent)
-                    dashes(mut c, x1 - 0.5, y0, x1 - 0.5, y1, 1.0, 4.0, 0.62, accent)
+        }
+        if !drawing {
+            for i in 0..8u64 {
+                let (sx, sy) = HANDLES[i].pull()
+                let hot = at == Grip.Side { handle: HANDLES[i] }
+                let r: f32 = if hot { 6.16 } else { 5.5 }
+                let p = spun(mid, sx.to_f32() * (ex - 1.0), sy.to_f32() * (ey - 1.0), turn)
+                let (fill, plain) = (hue(if hot { l.tint } else { l.panel }), turn == 0.0)
+                v.stack_at("handle", i, at_box(p.x - r, p.y - r)) { mut v =>
+                    let style = if plain { ui.Style { bg: .Some(fill), border_w: 1.5, border: .Some(accent), radius: 2.0, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.28 } } else { ui.Style { bg: .Some(accent), radius: r - 0.5, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.28 } }
+                    v.rect("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(style) })
                 }
+                if !plain { v.stack_at("nut", i, at_box(p.x - 10.0, p.y - 10.0)) { mut v => v.canvas_static("it", ui.Size { w: 20.0, h: 20.0 }) { mut c => nut(mut c, ui.canvas.Pt.new(10.0, 10.0), r, turn, fill, accent) } } }
             }
-            if !drawing {
-                v.stack("stem", at_box(x0 + w / 2.0 - 0.75, y0 - 13.0)) { mut v => v.rect("it", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style { bg: .Some(accent) }) }) }
-                for i in 0..8u64 {
-                    let k = HANDLES[i]
-                    let (sx, sy) = k.pull()
-                    let hot = at == Grip.Side { handle: k }
-                    let r: f32 = if hot { 6.16 } else { 5.5 }
-                    let (mx, my) = (x0 + w / 2.0 + sx.to_f32() * (w / 2.0), y0 + h / 2.0 + sy.to_f32() * (h / 2.0))
-                    v.stack_at("handle", i, at_box(mx - r, my - r)) { mut v =>
-                        v.rect("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(ui.Style { bg: .Some(hue(if hot { l.tint } else { l.panel })), border_w: 1.5, border: .Some(accent), radius: 2.0, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.28 }) })
-                    }
-                }
-                let hot = at == Grip.Turn
-                let r: f32 = if hot { 11.88 } else { 11.0 }
-                let under = if hot { l.strong } else { l.accent }
-                v.stack("turner", at_box(x0 + w / 2.0 - r, y0 - 23.0 - r)) { mut v =>
-                    v.stack("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(ui.Style { bg: .Some(hue(under)), border_w: 1.5, border: .Some(hue(l.panel)), radius: r, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.34 }) }) { mut v =>
-                        draw_icon(mut v, a, "icon", r - 6.5 - 1.5, r - 6.5 - 1.5, Mark { icon: .RotateCw, side: 13.0, ink: l.on_accent, under: l.accent }, 1.0)
-                    }
+            v.canvas_static("stem", ui.Size { w: half * 2.0, h: half * 2.0 }) { mut c => c.line(spun(mid, 0.0, 0.0 - ey - 13.0, turn), spun(mid, 0.0, 1.0 - ey, turn), ui.canvas.StrokeStyle { width: 1.5, ink: accent }) }
+            let hot = at == Grip.Turn
+            let r: f32 = if hot { 11.88 } else { 11.0 }
+            let p = spun(mid, 0.0, 0.0 - ey - 23.0, turn)
+            v.stack("turner", at_box(p.x - r, p.y - r)) { mut v =>
+                v.stack("it", ui.Box { w: .Fixed { pt: r * 2.0 }, h: .Fixed { pt: r * 2.0 }, style: v.style(ui.Style { bg: .Some(hue(if hot { l.strong } else { l.accent })), border_w: 1.5, border: .Some(hue(l.panel)), radius: r, shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: 0.34 }) }) { mut v =>
+                    draw_icon(mut v, a, "icon", r - 6.5, r - 6.5, turner_mark(l, t.angle), 1.0)
                 }
             }
         }
@@ -185,11 +211,11 @@ priv fn draw_draft(mut v: ui.View<Msg>, a: App) {
         let (w, h) = (wide + out * 2.0, tall + out * 2.0)
         v.canvas_static("edge", ui.Size { w, h }) { mut c =>
             let (n, e, r) = (0.75f32, 1.5f32, 5.0f32)
-            dashes(mut c, r, n, w - r, n, e, 7.0, 0.6, ink)
-            dashes(mut c, r, h - n, w - r, h - n, e, 7.0, 0.6, ink)
-            dashes(mut c, n, r, n, h - r, e, 7.0, 0.6, ink)
-            dashes(mut c, w - n, r, w - n, h - r, e, 7.0, 0.6, ink)
-            let st = ui.canvas.StrokeStyle { width: e, ink }
+            dashes(mut c, r, n, w - r, n, e, 9.0, 0.5, ink)
+            dashes(mut c, r, h - n, w - r, h - n, e, 9.0, 0.5, ink)
+            dashes(mut c, n, r, n, h - r, e, 9.0, 0.5, ink)
+            dashes(mut c, w - n, r, w - n, h - r, e, 9.0, 0.5, ink)
+            let st = ui.canvas.StrokeStyle { width: e, ink, dash_period: 9.0, dash_duty: 0.5, caps: ui.CAP_DASH }
             let q = r - n
             let turn: f32 = 1.5707963
             c.arc(ui.canvas.Pt.new(r, r), q, turn * 2.0, turn * 3.0, st)
@@ -222,13 +248,13 @@ priv fn draw_toast(mut v: ui.View<Msg>, a: App, r: ui.Rect) {
 /// A dashed frame with round corners.
 priv fn dash_frame(mut v: ui.View<Msg>, w: f32, h: f32, r: f32, accent: ui.Color) {
     v.canvas_static("edge", ui.Size { w, h }) { mut c =>
-        dashes(mut c, r, 1.0, w - r, 1.0, 2.0, 6.0, 0.66, accent)
-        dashes(mut c, r, h - 1.0, w - r, h - 1.0, 2.0, 6.0, 0.66, accent)
-        dashes(mut c, 1.0, r, 1.0, h - r, 2.0, 6.0, 0.66, accent)
-        dashes(mut c, w - 1.0, r, w - 1.0, h - r, 2.0, 6.0, 0.66, accent)
+        dashes(mut c, r, 1.0, w - r, 1.0, 2.0, 12.0, 0.5, accent)
+        dashes(mut c, r, h - 1.0, w - r, h - 1.0, 2.0, 12.0, 0.5, accent)
+        dashes(mut c, 1.0, r, 1.0, h - r, 2.0, 12.0, 0.5, accent)
+        dashes(mut c, w - 1.0, r, w - 1.0, h - r, 2.0, 12.0, 0.5, accent)
         let turn: f32 = 1.5707963
         let q = r - 1.0
-        let st = ui.canvas.StrokeStyle { width: 2.0, ink: accent, dash_period: 6.0, dash_duty: 0.66, caps: ui.CAP_DASH }
+        let st = ui.canvas.StrokeStyle { width: 2.0, ink: accent, dash_period: 12.0, dash_duty: 0.5, caps: ui.CAP_DASH }
         c.arc(ui.canvas.Pt.new(r, r), q, turn * 2.0, turn * 3.0, st)
         c.arc(ui.canvas.Pt.new(w - r, r), q, turn * 3.0, turn * 4.0, st)
         c.arc(ui.canvas.Pt.new(w - r, h - r), q, 0.0, turn, st)
@@ -263,7 +289,7 @@ priv fn draw_drop(mut v: ui.View<Msg>, a: App, r: ui.Rect) {
 pub fn App.stage_marks(a: App) -> [Mark; 6] {
     let l: view Look = a.look
     [
-        Mark { icon: .RotateCw, side: 13.0, ink: l.on_accent, under: l.accent }, Mark { icon: .Image, side: 26.0, ink: l.accent, under: l.tint }
+        turner_mark(l, if a.c.box() is .Some(t) { t.angle } else { 0.0 }), Mark { icon: .Image, side: 26.0, ink: l.accent, under: l.tint }
         Mark { icon: .Info, side: 16.0, ink: 0xf5d58c, under: l.toast }, Mark { icon: .Check, side: 16.0, ink: 0xf5d58c, under: l.toast }, Mark { icon: .Alert, side: 16.0, ink: 0xf5d58c, under: l.toast }
         Mark { icon: .Resize, side: 13.0, ink: l.dim, under: l.chrome }
     ]
