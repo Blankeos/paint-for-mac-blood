@@ -251,29 +251,29 @@ static NSCursor *from_drawing(NSString *svg, NSPoint hot) {
     NSImage *im = [[NSImage alloc] initWithData:[svg dataUsingEncoding:NSUTF8StringEncoding]];
     return im.isValid ? [[NSCursor alloc] initWithImage:im hotSpot:hot] : NSCursor.openHandCursor;
 }
-// A pointer the Mac has but only gives to those who know its name.
-static NSCursor *named(NSString *name, NSCursor *other) {
-    SEL s = NSSelectorFromString(name);
-    if (![NSCursor respondsToSelector:s]) return other;
-    NSCursor *(*get)(id, SEL) = (NSCursor * (*)(id, SEL))[NSCursor methodForSelector:s];
-    return get(NSCursor.class, s) ?: other;
+// The pointer for the corners of a frame. Macs before 15 have none to give.
+static NSCursor *corner(bool rises) {
+    if (@available(macOS 15.0, *)) return [NSCursor frameResizeCursorFromPosition:rises ? NSCursorFrameResizePositionTopRight : NSCursorFrameResizePositionTopLeft inDirections:NSCursorFrameResizeDirectionsAll];
+    return NSCursor.crosshairCursor;
 }
 
 static NSCursor *cursor_for(uint64_t kind) {
-    static NSCursor *nothing, *turn;
+    static NSCursor *nothing, *turn, *move;
     switch (kind) {
         case 2:
             if (!nothing) nothing = [[NSCursor alloc] initWithImage:[[NSImage alloc] initWithSize:NSMakeSize(16, 16)] hotSpot:NSZeroPoint];
             return nothing;
         case 3: return NSCursor.openHandCursor;
         case 4: return NSCursor.closedHandCursor;
-        case 5: return named(@"_moveCursor", NSCursor.openHandCursor);
+        case 5:
+            if (!move) move = from_drawing(@"<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'><path d='M10 1l3.4 3.6h-2.2v4.2h4.2V6.6L19 10l-3.6 3.4v-2.2h-4.2v4.2h2.2L10 19l-3.4-3.6h2.2v-4.2H4.6v2.2L1 10l3.6-3.4v2.2h4.2V4.6H6.6z' fill='#000' stroke='#fff' stroke-width='1' stroke-linejoin='round'/></svg>", NSMakePoint(10, 10));
+            return move;
         case 6: return NSCursor.IBeamCursor;
         case 7: return NSCursor.crosshairCursor;
         case 8: return NSCursor.resizeLeftRightCursor;
         case 9: return NSCursor.resizeUpDownCursor;
-        case 10: return named(@"_windowResizeNorthEastSouthWestCursor", NSCursor.crosshairCursor);
-        case 11: return named(@"_windowResizeNorthWestSouthEastCursor", NSCursor.crosshairCursor);
+        case 10: return corner(true);
+        case 11: return corner(false);
         case 12:
             if (!turn) turn = from_drawing(@"<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24'><path d='M12 4a8 8 0 1 1-7.6 10.5' fill='none' stroke='#000' stroke-width='4' stroke-linecap='round'/><path d='M12 4a8 8 0 1 1-7.6 10.5' fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round'/><path d='M2 9.5l2.4 5.4 5-3.6z' fill='#fff' stroke='#000' stroke-width='1'/></svg>", NSMakePoint(11, 11));
             return turn;
@@ -444,6 +444,13 @@ void paint_hand(uint64_t what, double x, double y) {
     NSEventType t = what == 0 ? NSEventTypeMouseMoved : what == 1 ? NSEventTypeLeftMouseDown : what == 2 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp;
     NSPoint p = NSMakePoint(x, NSHeight(w.contentView.frame) - y);
     [NSApp postEvent:[NSEvent mouseEventWithType:t location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+}
+
+// A key as if it was pressed on the keyboard, for tests in a real window: `ch` as it is without shift, `held` with 1 for shift, 2 for control, 4 for option and 8 for command.
+void paint_press(uint64_t ch, uint64_t code, uint64_t held) {
+    NSEventModifierFlags f = (held & 1 ? NSEventModifierFlagShift : 0) | (held & 2 ? NSEventModifierFlagControl : 0) | (held & 4 ? NSEventModifierFlagOption : 0) | (held & 8 ? NSEventModifierFlagCommand : 0);
+    NSString *plain = [NSString stringWithFormat:@"%C", (unichar)ch], *typed = held & 1 ? plain.uppercaseString : plain;
+    for (int up = 0; up < 2; up++) [NSApp postEvent:[NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window().windowNumber context:nil characters:typed charactersIgnoringModifiers:typed isARepeat:NO keyCode:(unsigned short)code] atStart:NO];
 }
 
 // ---- Letters on the canvas, laid out in lines and drawn into pixels
