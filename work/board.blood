@@ -1,0 +1,116 @@
+/// Keeps the images on the screen in step: the picture in tiles, small views of the layers, and icons.
+namespace paint
+
+priv struct Spot { col: u64, row: u64 }
+
+/// This tile has to be drawn again.
+priv fn Board.spoil(mut b: Board, at: (u64, u64)) { if move b.tiles.remove(at) is .Some(t) { t.old = true; b.tiles.insert(at, t) } }
+
+/// Draws every tile that shows and is not up to date, and drops those that went out of sight.
+pub fn App.refresh_board(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, std.tasks.Tasks } {
+    let k = a.c.zoom * a.px
+    a.c.doc.refresh()
+    let (wide, tall) = (reach_of(a.c.doc.w, k), reach_of(a.c.doc.h, k))
+    let now = a.c.overlay()
+    let whole = a.art.board.k != k || a.art.board.wide != wide || a.art.board.tall != tall || a.art.board.white != a.c.doc.white
+    if whole { a.art.board.k = k; a.art.board.wide = wide; a.art.board.tall = tall; a.art.board.white = a.c.doc.white; for id in a.art.board.tiles.keys() { a.art.board.spoil(id) } }
+    else {
+        let areas: Vec<Area> = [tiles_of(a.c.doc.damage, k)]
+        if now.kind != a.art.board.last.kind || now.mark != a.art.board.last.mark { areas.push(tiles_of(now.area, k)); areas.push(tiles_of(a.art.board.last.area, k)) }
+        for r in areas { for y in r.y..r.bottom() { for x in r.x..r.right() { a.art.board.spoil((x, y)) } } }
+    }
+    a.c.doc.damage = Area {}
+    a.art.board.last = now
+    // The tiles that show, as columns and rows.
+    let side = TILE.to_f64() / a.px
+    let (x0, y0) = (((0.0 - a.c.pan_x) / side).max(0.0).to_u64(), ((0.0 - a.c.pan_y) / side).max(0.0).to_u64())
+    let (x1, y1) = (std.num.min<u64>(((a.c.vw - a.c.pan_x) / side).max(0.0).ceil().to_u64(), (wide - 1) / TILE + 1), std.num.min<u64>(((a.c.vh - a.c.pan_y) / side).max(0.0).ceil().to_u64(), (tall - 1) / TILE + 1))
+    let gone: Vec<(u64, u64)> = []
+    for at in a.art.board.tiles.keys() { if at.0 < x0 || at.0 >= x1 || at.1 < y0 || at.1 >= y1 { gone.push(at) } }
+    for at in gone { if move a.art.board.tiles.remove(at) is .Some(t) { if !t.image.is_none() { sh.release_image(t.image) } } }
+    let work: Vec<Spot> = []
+    for y in y0..y1 { for x in x0..x1 { let fresh = if a.art.board.tiles.get_view((x, y)) is .Some(t) { !t.old } else { false }; if !fresh { work.push(Spot { col: x, row: y }) } } }
+    if work.is_empty() { return }
+    let c: view Canvas = a.c
+    let check = CHECK * a.px
+    let made = std.tasks.par_map(work.view_of(), { s => c.tile(s.col, s.row, k, check) })
+    let i: u64 = 0
+    for p in move made {
+        let at = (work[i].col, work[i].row)
+        i += 1
+        let was = if a.art.board.tiles.get_view(at) is .Some(t) { t.image } else { ui.ImageId.none() }
+        let flat = p.one_colour()
+        let image = if flat.is_some() { if !was.is_none() { sh.release_image(was) }; ui.ImageId.none() } else {
+            let bytes = bytes_of_pixels(p.px.view_of())
+            if was.is_none() { sh.upload_image(bytes.view_of(), p.w, p.h) } else { sh.replace_image(was, bytes.view_of(), p.w, p.h) }
+        }
+        a.art.board.tiles.insert(at, Tile { image, flat, w: p.w, h: p.h, old: false })
+    }
+}
+
+/// The small views of the layers, once nothing is being drawn. True when one changed.
+pub fn App.refresh_thumbs(mut a: App, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    if !a.prefs.layers || !(a.c.mode is .Idle) { return false }
+    let changed = false
+    let kept: Vec<Thumb> = []
+    for t in move std.mem.take(mut a.art.thumbs) { if a.c.doc.find(t.layer).is_some() { kept.push(t) } else { sh.release_image(t.image); changed = true } }
+    let n = a.c.doc.layers.len()
+    // As large as it fits, with as many pixels as the screen has there.
+    let k = (50.0 / a.c.doc.w.to_f64()).min(38.0 / a.c.doc.h.to_f64()) * a.px
+    let (w, h) = (std.num.max<u64>(round_up(a.c.doc.w.to_f64() * k).to_u64(), 1), std.num.max<u64>(round_up(a.c.doc.h.to_f64() * k).to_u64(), 1))
+    for r in 0..std.num.min<u64>(n, THUMBS_MOST) {
+        let y: view Layer = a.c.doc.layers[n - 1 - r]
+        let at: Option<u64> = .None
+        for i in 0..kept.len() { if kept[i].layer == y.id { at = .Some(i) } }
+        if at is .Some(i) { if kept[i].rev == y.rev && kept[i].w == w && kept[i].h == h { continue } }
+        let bytes = bytes_of_pixels(y.pix.small(w, h).px.view_of())
+        changed = true
+        if at is .Some(i) {
+            let image = if kept[i].w == w && kept[i].h == h { sh.replace_image(kept[i].image, bytes.view_of(), w, h) } else { sh.release_image(kept[i].image); sh.upload_image(bytes.view_of(), w, h) }
+            kept[i] = Thumb { layer: y.id, rev: y.rev, w, h, image }
+        } else { kept.push(Thumb { layer: y.id, rev: y.rev, w, h, image: sh.upload_image(bytes.view_of(), w, h) }) }
+    }
+    a.art.thumbs = kept
+    changed
+}
+
+/// Everything that is drawn from shapes, for the theme and the screen the window is on. True when something was missing.
+pub fn App.refresh_icons(mut a: App, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = false
+    if a.art.dark != .Some(a.look.dark) || a.art.px != a.px {
+        for i in a.art.icons { sh.release_image(i.image) }
+        for id in [a.art.sign, a.art.wheel, a.art.checks] { if !id.is_none() { sh.release_image(id) } }
+        a.art.icons = []
+        a.art.dark = .Some(a.look.dark)
+        a.art.px = a.px
+        let l = a.look.clone()
+        let n = (30.0 * a.px).to_u64()
+        a.art.sign = sh.upload_image(bytes_of_pixels(sign(n, l.dark, l.chrome).view_of()).view_of(), n, n)
+        let n = (26.0 * a.px).to_u64()
+        a.art.wheel = sh.upload_image(bytes_of_pixels(wheel(n, l.line, l.panel, l.panel).view_of()).view_of(), n, n)
+        let (w, h) = ((50.0 * a.px).to_u64(), (38.0 * a.px).to_u64())
+        a.art.checks = sh.upload_image(bytes_of_pixels(checks(w, h, 5.0 * a.px, if l.dark { 0x3a3a3a } else { 0xe6e6e6 }, if l.dark { 0x2b2b2b } else { 0xffffff }).view_of()).view_of(), w, h)
+        changed = true
+    }
+    let want: Vec<Mark> = []
+    let l: view Look = a.look
+    for k in (a.knobs { t, s, f => 40.0 }) { if k.mark(l, false) is .Some(m) { want.push(m) }; if k.mark(l, true) is .Some(m) { want.push(m) } }
+    for m in a.stage_marks() { want.push(m) }
+    for m in a.sheet_marks() { want.push(m) }
+    if a.prefs.layers {
+        for k in a.layer_knobs() { if k.mark(l, false) is .Some(m) { want.push(m) }; if k.mark(l, true) is .Some(m) { want.push(m) } }
+        want.push(Mark { icon: .Layers, side: 16.0, ink: l.ink, under: l.panel })
+        for y in a.c.doc.layers { for hot in [false, true] { want.push(eye_mark(l, y.visible, y.id == a.c.doc.active, hot)) } }
+    }
+    // Icons that nothing shows any more make room for others.
+    if a.art.icons.len() > 130 { let keep: Vec<Inked> = []; for i in move std.mem.take(mut a.art.icons) { if want.contains(i.mark) { keep.push(i) } else { sh.release_image(i.image) } }; a.art.icons = keep }
+    let new: Vec<Mark> = []
+    for m in want { if a.art.find(m).is_none() && !new.contains(m) { new.push(m) } }
+    for m in new {
+        let n = round_up(m.side.to_f64() * a.px).to_u64()
+        let px = inked(m.icon.cover(n), m.ink, m.under)
+        a.art.icons.push(Inked { mark: m, image: sh.upload_image(bytes_of_pixels(px.view_of()).view_of(), n, n) })
+        changed = true
+    }
+    changed
+}
