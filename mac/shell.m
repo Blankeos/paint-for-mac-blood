@@ -366,17 +366,67 @@ static NSMenu *menu(NSMenu *bar, NSString *title) {
     return m;
 }
 
+// ---- The top row, which is the window's title bar as well
+
+static double top_tall, hot[4];
+static BOOL is_hot(NSWindow *w, NSPoint p) {
+    const double y = NSHeight(w.contentView.frame) - p.y;
+    return y >= 0 && y <= top_tall && ((p.x >= hot[0] && p.x < hot[1]) || (p.x >= hot[2] && p.x < hot[3]));
+}
+
+// The Mac starts moving a window before the app hears of the press, so the window is held still while the pointer is over a button.
+static void hold_still(NSWindow *w) {
+    const BOOL loose = !is_hot(w, w.mouseLocationOutsideOfEventStream);
+    if (w && w.movable != loose) w.movable = loose;
+}
+
+void paint_top(double tall, double a, double b, double c, double d) {
+    top_tall = tall; hot[0] = a; hot[1] = b; hot[2] = c; hot[3] = d;
+    hold_still(window());
+}
+
+// What the person set for a double click on a title bar.
+static void title_double(NSWindow *w) {
+    NSString *want = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+    if ([want isEqualToString:@"None"]) return;
+    if ([want isEqualToString:@"Minimize"]) [w performMiniaturize:nil]; else [w performZoom:nil];
+}
+
+// The Mac keeps clicks at the top of a window for moving it. The ones on a button go to the app instead.
+static NSEvent *top_click(NSEvent *e) {
+    static NSView *held;
+    NSWindow *w = window();
+    if (e.type == NSEventTypeMouseMoved) { if (w) hold_still(w); return e; }
+    if (e.type == NSEventTypeLeftMouseDown) {
+        held = nil;
+        if (!w || e.window != w || !w.isKeyWindow || NSHeight(w.contentView.frame) - e.locationInWindow.y > top_tall) return e;
+        if (!is_hot(w, e.locationInWindow)) {
+            if (e.clickCount != 2) return e;
+            title_double(w);
+            return nil;
+        }
+        held = [w.contentView hitTest:[w.contentView.superview convertPoint:e.locationInWindow fromView:nil]] ?: w.contentView;
+        [held mouseDown:e];
+        return nil;
+    }
+    if (!held) return e;
+    NSView *v = held;
+    if (e.type == NSEventTypeLeftMouseUp) { held = nil; [v mouseUp:e]; hold_still(w); } else [v mouseDragged:e];
+    return nil;
+}
+
+uint64_t paint_full(void) { return (window().styleMask & NSWindowStyleMaskFullScreen) != 0; }
+
 void paint_setup(double wide, double tall) {
     NSWindow *w = window();
     if (!NSApp || !w) return;
-    // An ordinary title bar above the app's own, with the name of the picture in it.
-    w.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
-    w.titlebarAppearsTransparent = NO;
-    w.titleVisibility = NSWindowTitleVisible;
+    // The window comes with an empty toolbar, which makes room for its buttons. This one is as tall as the app's top row.
+    w.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+    w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged handler:^NSEvent *(NSEvent *e) { return top_click(e); }];
     const NSRect all = w.screen.frame;
     [w setFrame:NSMakeRect(round(NSMidX(all) - wide / 2), round(NSMidY(all) - tall / 2), wide, tall) display:NO];
-    const CGFloat bar_tall = NSHeight(w.frame) - NSHeight(w.contentLayoutRect);
-    w.contentMinSize = NSMakeSize(960, 640 - bar_tall);
+    w.contentMinSize = NSMakeSize(960, 640);
     NSView *view = w.contentView;
     // The view is a plain one that has these already, so it becomes one of a kind that answers them.
     Class cls = objc_allocateClassPair(object_getClass(view), "PaintDropView", 0);

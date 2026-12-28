@@ -4,6 +4,9 @@ namespace paint
 pub extern service Shell {
     fn early() = "paint_early"
     fn setup(w: f64, h: f64) = "paint_setup"
+    /// How tall the top row is, and the two parts of it that can be pressed. The rest moves the window.
+    fn top(tall: f64, a: f64, b: f64, c: f64, d: f64) = "paint_top"
+    fn full() -> u64 = "paint_full"
     fn fonts() -> u64 = "paint_fonts"
     fn visible() -> u64 = "paint_visible"
     fn reduce_motion() -> u64 = "paint_reduce_motion"
