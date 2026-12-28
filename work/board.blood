@@ -11,8 +11,9 @@ priv fn Board.spoil(mut b: Board, at: (u64, u64)) { if move b.tiles.remove(at) i
 
 /// Draws every tile that shows and is not up to date, and drops those that went out of sight.
 pub fn App.refresh_board(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, std.tasks.Tasks } {
-    let k = a.c.zoom * a.px
     a.c.doc.refresh()
+    let shown = a.c.zoom * a.px
+    let k = a.art.board.size_for(shown, a.c.zoom >= 1.0, !a.c.doc.white && a.art.board.shown != shown && !a.c.doc.seen().is_solid(), a.now)
     let (wide, tall) = (reach_of(a.c.doc.w, k), reach_of(a.c.doc.h, k))
     let now = a.c.overlay()
     let whole = a.art.board.k != k || a.art.board.wide != wide || a.art.board.tall != tall || a.art.board.white != a.c.doc.white
@@ -25,7 +26,7 @@ pub fn App.refresh_board(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, s
     a.c.doc.damage = Area {}
     a.art.board.last = now
     // The tiles that show, as columns and rows.
-    let side = TILE.to_f64() / a.px
+    let side = TILE.to_f64() / a.px * (shown / k)
     let (x0, y0) = (((0.0 - a.c.pan_x) / side).max(0.0).to_u64(), ((0.0 - a.c.pan_y) / side).max(0.0).to_u64())
     let (x1, y1) = (std.num.min<u64>(((a.c.vw - a.c.pan_x) / side).max(0.0).ceil().to_u64(), (wide - 1) / TILE + 1), std.num.min<u64>(((a.c.vh - a.c.pan_y) / side).max(0.0).ceil().to_u64(), (tall - 1) / TILE + 1))
     let gone: Vec<(u64, u64)> = []

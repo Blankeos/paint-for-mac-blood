@@ -166,7 +166,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, saves: std.sync.Ch
     let ahead: u64 = 0
     loop {
         let blinks = a.c.draft.is_some() && !a.calm
-        let wait: u64 = if play.rests(a.now) { 2 } else if first || again || play.busy(start) { 0 } else if a.saving > 0 { 4 } else if scene.wants_frame() { 50 } else if a.png_asked { 12 } else if blinks { 120 } else { 250 }
+        let wait: u64 = if play.rests(a.now) { 2 } else if first || again || play.busy(start) { 0 } else if a.saving > 0 { 4 } else if a.art.board.loose { 16 } else if scene.wants_frame() { 50 } else if a.png_asked { 12 } else if blinks { 120 } else { 250 }
         let n = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
             sh.poll_window(wait, mut into, mut scene, text)
@@ -217,6 +217,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, saves: std.sync.Ch
                 .Unread => a.tell("Couldn't open that image. Try PNG, JPG, WebP, GIF, or SVG.", .Bad)
             }
         }
+        if a.art.board.due(now) { touched = true }
         if a.toast.text.len() > 0 && now > a.toast.until { a.toast = Toast {}; touched = true }
 
         let size = scene.vp()
@@ -272,7 +273,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, saves: std.sync.Ch
             }
             else { tries += 1; if scene.rect_of(id).is_some() { scene.input(mut a, .Focus { id }) }; again = true }
         }
-        play.shoot(mut sh, start, again || a.png_asked)
+        play.shoot(mut sh, start, again || a.png_asked || a.art.board.loose)
         first = false
     }
     if remember { try { std.sys.Fs.write_atomic(place, std.bytes.of_str(a.prefs.write()).view_of())? } catch { std.sys.IoError { .. } => () } }

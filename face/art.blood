@@ -13,7 +13,29 @@ namespace paint
 @derive(Copy) pub struct Tile { image: ui.ImageId, flat: Option<u32> = .None, w: u64 = 0, h: u64 = 0, old: bool = true }
 
 /// The part of the picture that shows, at the size it was drawn for.
-pub struct Board { k: f64 = 0.0, wide: u64 = 0, tall: u64 = 0, tiles: Map<(u64, u64), Tile> = Map.new(), last: Overlay = Overlay {}, white: bool = true }
+pub struct Board { k: f64 = 0.0, wide: u64 = 0, tall: u64 = 0, tiles: Map<(u64, u64), Tile> = Map.new(), last: Overlay = Overlay {}, white: bool = true
+    /// What `k` should be, since when, and whether the graphics chip shrinks the tiles to that for now.
+    shown: f64 = 0.0, since: u64 = 0, loose: bool = false, sharp: bool = false
+}
+
+/// How long the picture holds still before the tiles are drawn at just the size they show at.
+pub const LINGER: u64 = 120_000_000
+/// How much the graphics chip shrinks a tile at most, and how much larger than needed tiles are drawn while zooming in.
+priv const SHRINK_MOST: f64 = 1.5
+priv const SPARE: f64 = 1.4
+
+/// The picture stopped growing or shrinking, and its tiles are not drawn for that size yet.
+pub fn Board.due(b: Board, now: u64) -> bool { b.loose && now >= b.since + LINGER }
+
+/// For how many screen pixels to a pixel of the picture the tiles should be drawn. A single step is drawn exactly at once. When more follow, the chip shrinks what is there.
+/// `patterned` is for a picture with grey squares behind it: those must not grow with it.
+pub fn Board.size_for(mut b: Board, want: f64, sharp: bool, patterned: bool, now: u64) -> f64 {
+    let closer = want > b.shown
+    if want != b.shown { b.loose = b.k > 0.0 && !patterned && now < b.since + LINGER; b.shown = want; b.since = now } else if b.due(now) { b.loose = false }
+    let fits = b.sharp == sharp && b.k >= want && b.k <= want * SHRINK_MOST
+    b.sharp = sharp
+    if !b.loose { want } else if fits { b.k } else if closer { want * SPARE } else { want }
+}
 
 pub struct Art {
     icons: Vec<Inked>

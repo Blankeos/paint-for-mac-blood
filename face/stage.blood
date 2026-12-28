@@ -32,6 +32,9 @@ pub fn draw_stage(mut v: ui.View<Msg>, a: App) {
     }
 }
 
+/// Where pixel `n` of the tiles is, in points, on a whole pixel of the screen.
+priv fn edge(n: u64, grow: f64, px: f64) -> f32 { ((n.to_f64() * grow).round() / px).to_f32() }
+
 priv fn draw_paper(mut v: ui.View<Msg>, a: App) {
     let c: view Canvas = a.c
     let (x, y) = (c.pan_x.to_f32(), c.pan_y.to_f32())
@@ -46,13 +49,12 @@ priv fn draw_paper(mut v: ui.View<Msg>, a: App) {
     }
     let b: view Board = a.art.board
     if b.k <= 0.0 || a.px <= 0.0 { return }
-    let side = (TILE.to_f64() / a.px).to_f32()
-    // The picture may already be bigger or smaller than its tiles, for one frame.
-    let grow = (c.zoom * a.px / b.k).to_f32()
+    // While the picture grows or shrinks its tiles are of another size. They still end on whole screen pixels, so that no gap shows between two.
+    let grow = c.zoom * a.px / b.k
     for at in b.tiles.keys() {
         let Some(t) = b.tiles.get_view(at) else { continue }
-        let (tx, ty) = (x + at.0.to_f32() * side * grow, y + at.1.to_f32() * side * grow)
-        let (tw, th) = ((t.w.to_f64() / a.px).to_f32() * grow, (t.h.to_f64() / a.px).to_f32() * grow)
+        let (l, u) = (edge(at.0 * TILE, grow, a.px), edge(at.1 * TILE, grow, a.px))
+        let (tx, ty, tw, th) = (x + l, y + u, edge(at.0 * TILE + t.w, grow, a.px) - l, edge(at.1 * TILE + t.h, grow, a.px) - u)
         placed(mut v, "tile-${at.0}-${at.1}", tx, ty, tw, th) { mut v =>
             if t.flat is .Some(c) { v.rect("it", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(rgb_of(c))) }) }) }
             else if !t.image.is_none() { v.image("it", ui.Size { w: tw, h: th }, t.image) }

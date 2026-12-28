@@ -67,6 +67,8 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
         }
         return true
     }
+    // What is still to be drawn after the last one counts too.
+    if p.times.len() > 0 && a.art.board.loose { return false }
     if p.times.len() > 0 {
         p.times.sort()
         let all: u64 = 0
