@@ -1,0 +1,432 @@
+/// Draws the window around the picture: the title, the menus, the ribbon, the options of the tool, the layers and the line at the bottom.
+namespace paint
+
+pub fn quiet() -> ui.Style { ui.Style { font: type_of(0.0, REGULAR), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() } }
+
+/// A box at a place of its own.
+pub fn at_box(x: f32, y: f32) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } } }
+
+pub fn block(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c }) }
+pub fn round(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, r: f32, c: ui.Color, edge: ui.Color) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c, radius: r, border_w: 1.0, border_color: edge }) }
+/// Words whose line is `h` tall and starts at `x`, `y`.
+pub fn write(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: f32, face: u8, c: ui.Color) { let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, 900.0, h), color: c, font: type_of(size, face) }) }
+/// Words whose line ends at `x`.
+pub fn write_end(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: f32, face: u8, c: ui.Color) { let w = v.measure_text(text, type_of(size, face)); write(mut v, x - w, y, h, text, size, face, c) }
+/// Words with their middle at `x`.
+pub fn write_mid(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: f32, face: u8, c: ui.Color) { let w = v.measure_text(text, type_of(size, face)); write(mut v, x - w / 2.0, y, h, text, size, face, c) }
+
+/// An icon that was loaded beforehand.
+pub fn draw_icon(mut v: ui.View<Msg>, a: App, key: str, x: f32, y: f32, m: Mark, strength: f32) {
+    let .Some(id) = a.art.find(m) else { return }
+    v.stack(key, at_box(x, y)) { mut v => v.image_styled("icon", ui.Size { w: m.side, h: m.side }, id, v.style(ui.Style { opacity: strength })) }
+}
+
+priv fn knobs_in(mut v: ui.View<Msg>, a: App) -> Vec<Knob> { a.knobs { t, s, f => v.measure_text(t, type_of(s, f)) } }
+priv fn bar_in(mut v: ui.View<Msg>, a: App) -> Bar { a.bar { t, s, f => v.measure_text(t, type_of(s, f)) } }
+
+pub fn draw_window(mut v: ui.View<Msg>, a: App) {
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(a.look.chrome)) }) }) { mut v =>
+        draw_ground(mut v, a)
+        draw_stage(mut v, a)
+        for k in knobs_in(mut v, a) { draw_knob(mut v, a, k) }
+        draw_colours(mut v, a)
+        draw_slider(mut v, a)
+        draw_marks(mut v, a)
+        if a.prefs.layers { draw_layers(mut v, a) }
+        if a.menu is .Some(m) { draw_menu(mut v, a, m) }
+        if a.covered() { draw_sheet(mut v, a) }
+        draw_keys(mut v, a)
+    }
+}
+
+/// What nobody can press: surfaces, lines and words. They lie under everything else.
+priv fn draw_ground(mut v: ui.View<Msg>, a: App) {
+    let l: view Look = a.look
+    let (w, h) = (a.w, a.h)
+    let (ink, dim, soft) = (hue(l.ink), hue(l.dim), hue(l.soft_edge))
+    let doc: view Doc = a.c.doc
+    // The title.
+    let name = if doc.name.trim().len() == 0 { "Untitled" } else { doc.name.clone() }
+    let wide = v.measure_text(name, type_of(12.0, HALF)) - 0.005 * 12.0 * name.len().to_f32()
+    let most = (w - 220.0).max(60.0)
+    let _ = v.paint_text(name, ui.PaintText { at: ui.Rect.new(39.0, 7.59, 900.0, 16.8), color: ink, font: ui.Font { letter_spacing: -0.06, ..type_of(12.0, HALF) } })
+    let sub = "- ${APP}"
+    let sub_x = 39.0 + wide.min(most) + 4.0
+    let _ = v.paint_text(sub, ui.PaintText { at: ui.Rect.new(sub_x, 7.59, 900.0, 16.8), color: dim, font: ui.Font { letter_spacing: 0.12, ..type_of(12.0, REGULAR) } })
+    if doc.dirty() {
+        let x = sub_x + v.measure_text(sub, type_of(12.0, REGULAR)) + 0.12 * sub.len().to_f32() + 8.0
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 2.0, 11.0, 10.0, 10.0), fill: hue(if l.dark { mixed(l.chrome, l.accent, 0.17) } else { l.tint }), radius: 5.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 13.0, 6.0, 6.0), fill: hue(l.accent), radius: 3.0 })
+    }
+    // The menus.
+    block(mut v, 0.0, 65.0, w, 1.0, soft)
+    block(mut v, 142.38, 39.5, 1.0, 18.0, hue(l.line))
+    // The ribbon.
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, 69.0, w - 16.0, 88.5), fill: wash(l.chrome, 0, 0.018), radius: 8.0 })
+    round(mut v, 8.0, 68.0, w - 16.0, 88.0, 8.0, hue(l.panel), hue(l.edge))
+    for x in [102.0f32, 173.0, 272.0, 327.0, 426.0, 525.0] { block(mut v, x, 79.0, 1.0, 56.0, soft) }
+    let names: [(str, f32); 7] = [("Clipboard", 59.49), ("Image", 137.99), ("Tools", 223.0), ("Brushes", 300.0), ("Shapes", 377.0), ("Transform", 476.0), ("Layers", w - 45.0)]
+    for (n, x) in names { write_mid(mut v, x, 137.5, 14.0, n, 10.0, REGULAR, dim) }
+    write(mut v, 534.0, 137.5, 14.0, "Colors", 10.0, REGULAR, dim)
+    // The options of the tool.
+    round(mut v, 8.0, 162.0, w - 16.0, 32.0, 6.0, hue(l.panel), hue(l.edge))
+    let b = bar_in(mut v, a)
+    let f = a.c.tool.facts()
+    round(mut v, 17.0, 166.0, b.head, 24.0, 4.0, hue(l.chrome), soft)
+    write(mut v, 26.0, 169.95, 16.1, f.label, 11.5, HALF, ink)
+    write(mut v, 26.0 + b.name + 6.0, 171.0, 14.0, f.key, 10.0, HALF, dim)
+    if a.c.tool == .Fill || a.c.tool.has_size() {
+        write(mut v, b.label, 170.3, 15.4, if a.c.tool == .Fill { "Tolerance" } else { "Size" }, 11.0, REGULAR, dim)
+        write(mut v, b.value, 170.3, 15.4, if a.c.tool == .Fill { "${a.c.tolerance}" } else { "${a.size().to_u64()} px" }, 11.0, REGULAR, dim)
+    }
+    // The desk.
+    block(mut v, 0.0, HEAD, w, h - HEAD - FOOT, hue(l.desk))
+    // The line at the bottom.
+    let y = h - FOOT + 6.3
+    let size = "${doc.w} × ${doc.h} px"
+    let x = 28.0f32
+    write(mut v, x, y, 15.4, size, 11.0, REGULAR, dim)
+    x += v.measure_text(size, type_of(11.0, REGULAR)) + 14.0
+    let ground = if doc.white { "White background" } else { "Transparent background" }
+    write(mut v, x, y, 15.4, ground, 11.0, REGULAR, dim)
+    x += v.measure_text(ground, type_of(11.0, REGULAR)) + 14.0
+    let bytes = "Size: ${write_bytes(a.png)}"
+    write(mut v, x, y, 15.4, bytes, 11.0, REGULAR, dim)
+    x += v.measure_text(bytes, type_of(11.0, REGULAR)) + 14.0
+    let place = if a.c.under_pointer() is .Some((px, py)) { "X ${px} Y ${py}" } else { "X — Y —" }
+    let _ = v.paint_text(place, ui.PaintText { at: ui.Rect.new(x, y, 300.0, 15.4), color: dim, font: ui.Font { letter_spacing: 0.11, tabular_digits: true, ..type_of(11.0, REGULAR) } })
+}
+
+/// The icons that are only there to be seen, and the frames around joined buttons.
+priv fn draw_marks(mut v: ui.View<Msg>, a: App) {
+    let l: view Look = a.look
+    if !a.art.sign.is_none() { v.stack("sign", at_box(6.0, 1.0)) { mut v => v.image("it", ui.Size { w: 30.0, h: 30.0 }, a.art.sign) } }
+    draw_icon(mut v, a, "size", 10.0, a.h - FOOT + 7.5, Mark { icon: .Resize, side: 13.0, ink: l.dim, under: l.chrome }, 1.0)
+    // How many layers there are.
+    v.stack("count", at_box(a.w - 38.0, 85.5)) { mut v =>
+        let n = "${a.c.doc.layers.len()}"
+        let wide = (v.measure_text(n, type_of(8.5, BOLD)) + 6.0).max(14.0)
+        v.stack("it", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style { bg: .Some(hue(l.accent)), radius: 7.0 }) }) { mut v => write_mid(mut v, wide / 2.0, 0.0, 14.0, n, 8.5, BOLD, hue(l.on_accent)) }
+        v.decorative()
+    }
+    let b = bar_in(mut v, a)
+    if a.c.tool is .Rect | .Ellipse {
+        let x = b.after + quick_wide(a.c.tool)
+        joined(mut v, "style", x, 125.38, [66.94], l)
+        let c = hue(a.prefs.color)
+        v.stack("outline-mark", at_box(x + 8.0, 172.0)) { mut v => v.rect("it", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { border_w: 2.0, border: .Some(c), radius: 3.0 }) }); v.decorative() }
+        v.stack("filled-mark", at_box(x + 74.93, 172.0)) { mut v => v.rect("it", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(c), radius: 3.0 }) }); v.decorative() }
+    }
+    if a.c.tool == .Text {
+        let x = b.after + quick_wide(.Text)
+        joined(mut v, "face", x, 117.83, [39.48, 75.86], l)
+        joined(mut v, "style", x + 125.83, 99.11, [49.61], l)
+        let s: view TextStyle = a.letters
+        v.stack("letters", at_box(x + 125.83, 166.0)) { mut v =>
+            v.stack("it", ui.Box { w: .Fixed { pt: 99.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
+                write(mut v, 8.0, 6.0, 12.0, "B", 12.0, BOLD, hue(if s.bold { l.accent } else { l.soft }))
+                write(mut v, 57.61, 5.5, 13.0, "I", 13.0, SERIF_ITALIC, hue(if s.italic { l.accent } else { l.soft }))
+            }
+            v.decorative()
+        }
+    }
+}
+
+/// How wide the row of quick sizes is, with the room after it.
+priv fn quick_wide(t: Tool) -> f32 { let f = t.facts(); let n: f32 = 0.0; for q in QUICK { if q >= f.least && q <= f.most { n += 26.0 } }; n + 8.0 }
+
+/// The frame around buttons that belong together, and the lines between them.
+priv fn joined(mut v: ui.View<Msg>, key: str, x: f32, w: f32, at: [f32], l: Look) {
+    v.stack(key, at_box(x, 166.0)) { mut v =>
+        v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 } }) { mut v =>
+            round(mut v, 0.0, 0.0, w, 24.0, 4.0, ui.Color.clear(), hue(l.soft_edge))
+            for d in at { block(mut v, d, 1.0, 1.0, 22.0, hue(l.soft_edge)) }
+        }
+        v.decorative()
+    }
+}
+
+/// The mark an icon of a knob is loaded under, for how it looks right now.
+pub fn Knob.mark(k: Knob, l: Look, hot: bool) -> Option<Mark> {
+    let .Some(icon) = k.icon else { return .None }
+    let c = k.coat(l)
+    .Some(Mark { icon, side: k.side, ink: if hot { c.hot_ink } else { c.ink }, under: if hot { c.hot } else { c.ground } })
+}
+
+pub fn draw_knob(mut v: ui.View<Msg>, a: App, k: Knob) {
+    let l: view Look = a.look
+    let c = k.coat(l)
+    v.stack(k.key, at_box(k.x, k.y)) { mut v =>
+        let id = v.scope_id().child("press")
+        let open = if k.tap is .Menu(m) { a.menu == .Some(m) } else { false }
+        let hot = !k.off && v.is_hovered(id)
+        let show: f32 = if k.off { k.dim } else { 1.0 }
+        let clear = c.clear && !open
+        let font = if k.label.len() == 0 { type_of(0.0, REGULAR) } else if k.pad.is_some() { type_of(k.size, k.face) } else { ui.Font.aligned(k.size, k.face, .Center) }
+        let style = v.style(ui.Style {
+            bg: .Some(if clear { ui.Color.clear() } else { hue(if open { l.press } else { c.ground }) }), hover_bg: .Some(if k.off { ui.Color.clear() } else { hue(if open { l.press } else { c.hot }) }), pressed_bg: .Some(if k.off { ui.Color.clear() } else { hue(if open { l.press } else { c.held }) })
+            color: .Some(hue(c.ink)), hover_color: .Some(hue(c.hot_ink)), pressed_color: .Some(hue(c.hot_ink)), radius: if k.wear == .Joined { 0.0 } else { 4.0 }
+            border_w: if c.edge.is_some() { 1.0 } else { 0.0 }, border: .Some(if c.edge is .Some(e) { hue(e) } else { ui.Color.clear() })
+            font, pad: ui.Insets { left: k.pad ?? 0.0, top: 0.0, right: 0.0, bottom: 0.0 }, opacity: show
+        })
+        v.button_box("press", if k.label.len() > 0 { k.label } else { k.tip }, .Fixed { pt: k.w }, .Fixed { pt: k.h }, style, if k.off { .None } else { .Tap(k.tap) })
+        if k.tap is .Menu(m) { if a.menu.is_some() && a.menu != .Some(m) { v.on_input { move e => if e.kind is .Move { .Send(.Tap(.MenuOver(m))) } else { .Pass } } } }
+        if k.mark(l, hot) is .Some(m) { draw_icon(mut v, a, "icon", k.icon_x ?? (k.w - k.side) / 2.0, (k.h - k.side) / 2.0, m, show) }
+    }
+}
+
+// ---- Colours
+
+/// The edge of a coloured circle.
+priv fn rim(l: Look, c: u32, k: f64) -> ui.Color { wash(c, if l.dark { 0xffffff } else { 0 }, k) }
+
+/// A ring around the middle of a swatch.
+priv fn ring(mut v: ui.View<Msg>, r: f32, wide: f32, ink: ui.Color) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(12.0 - r, 12.0 - r, r * 2.0, r * 2.0), fill: ui.Color.clear(), radius: r, border_w: wide, border_color: ink }) }
+
+priv fn draw_colours(mut v: ui.View<Msg>, a: App) {
+    let l: view Look = a.look
+    // The two colours in use, the second under the first.
+    let wells: [(str, f32, f32, u32, bool, str); 2] = [("second", 543.0, 99.5, a.prefs.second, true, "Color 2"), ("first", 535.0, 78.5, a.prefs.color, false, "Color 1")]
+    for (key, x, y, c, second, name) in wells {
+        v.stack(key, at_box(x, y)) { mut v =>
+            v.stack("it", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 } }) { mut v =>
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 30.0, 30.0), fill: hue(l.panel), radius: 15.0 })
+                round(mut v, 2.0, 2.0, 26.0, 26.0, 13.0, hue(c), rim(l, c, l.well_ring))
+                v.button_box("press", name, .Fill, .Fill, v.style(quiet()), .Tap(.Mix { second }))
+            }
+        }
+    }
+    // The button between them lies on top.
+    for i in 0..PALETTE.len() {
+        let (name, c) = PALETTE[i]
+        let (x, y) = (582.0 + (i % 10).to_f32() * 20.0, 82.5 + (i / 10).to_f32() * 20.0)
+        v.stack_at("swatch", i, at_box(x, y)) { mut v =>
+            v.stack("it", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
+                let id = v.scope_id().child("room").child("press")
+                let (one, two) = (a.prefs.color == c, a.prefs.second == c)
+                let hot = v.is_hovered(id)
+                if hot && !one { ring(mut v, 11.0, 2.0, hue(l.line)) }
+                if one { ring(mut v, 12.0, 2.0, hue(l.accent)) }
+                if two { if !hot && !one { ring(mut v, 11.0, 1.0, hue(l.accent)) }; ring(mut v, 10.0, 1.0, hue(l.dim)); ring(mut v, 9.0, 1.0, hue(l.panel)) }
+                round(mut v, 4.0, 4.0, 16.0, 16.0, 8.0, hue(c), rim(l, c, l.ring))
+                v.stack("room", at_box(4.0, 4.0)) { mut v =>
+                    v.button_box("press", name, .Fixed { pt: 16.0 }, .Fixed { pt: 16.0 }, v.style(quiet()), .Tap(.Paint { rgb: c, second: false }))
+                    v.on_input { move e => if e.kind is .Down { button: .Right, .. } { .Send(.Tap(.Paint { rgb: c, second: true })) } else { .Pass } }
+                }
+            }
+        }
+    }
+    if !a.art.wheel.is_none() {
+        v.stack("wheel", at_box(798.0, 91.5)) { mut v =>
+            v.image("it", ui.Size { w: 26.0, h: 26.0 }, a.art.wheel)
+            v.button_box("press", "Edit colors", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, v.style(quiet()), .Tap(.Mix { second: false }))
+        }
+    }
+}
+
+// ---- Sliders
+
+/// A slider `w` wide, at a place from 0 to 1.
+priv fn slider(mut v: ui.View<Msg>, a: App, key: str, which: Slide, x: f32, y: f32, w: f32, at: f32) {
+    let l: view Look = a.look
+    let held = a.held == .Some(which)
+    v.stack(key, at_box(x, y)) { mut v =>
+        v.stack("track", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 18.0 } }) { mut v =>
+            let mid = 8.0 + (w - 16.0) * at
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.5, w, 3.0), fill: hue(l.line), radius: 1.5 })
+            if at > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.5, mid, 3.0), fill: hue(l.accent), radius: 1.5 }) }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 8.0, 1.0, 16.0, 16.0), fill: hue(l.panel), radius: 8.0, border_w: 1.0, border_color: hue(l.accent) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 5.0, 4.0, 10.0, 10.0), fill: hue(l.accent), radius: 5.0 })
+            v.rect("hand", ui.Box { w: .Fill, h: .Fill })
+            v.on_input { move e =>
+                let to = clamp_to((e.x.to_f64() - 8.0) / (w.to_f64() - 16.0), 0.0, 1.0)
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(.Tap(.Slide { which, to, held: true }))
+                    .Move => if held { .Send(.Tap(.Slide { which, to, held: true })) } else { .Pass }
+                    .Up { .. } => .Send(.Tap(.Slide { which, to, held: false }))
+                    .Cancel => .Send(.Tap(.Slide { which, to: at.to_f64(), held: false }))
+                    _ => .Pass
+                }
+            }
+            v.describe_range(at * 100.0, 0.0, 100.0, true, true)
+        }
+    }
+}
+
+priv fn draw_slider(mut v: ui.View<Msg>, a: App) {
+    let b = bar_in(mut v, a)
+    if a.c.tool == .Fill { slider(mut v, a, "tolerance", .Tool, b.slider, 169.0, 116.0, a.c.tolerance.to_f32() / FILL_TOLERANCE_MOST.to_f32()) }
+    else if a.c.tool.has_size() { let f = a.c.tool.facts(); slider(mut v, a, "size-slider", .Tool, b.slider, 169.0, 116.0, ((a.size() - f.least) / (f.most - f.least)).to_f32()) }
+}
+
+// ---- Layers
+
+pub const ROW: f32 = 54.0
+
+priv fn draw_layers(mut v: ui.View<Msg>, a: App) {
+    let l: view Look = a.look
+    let doc: view Doc = a.c.doc
+    let x = a.w - SIDE
+    let tall = a.h - FOOT - HEAD
+    let lower = a.h - FOOT - 76.0
+    v.stack("layers-ground", at_box(x, HEAD)) { mut v =>
+        v.stack("it", ui.Box { w: .Fixed { pt: SIDE }, h: .Fixed { pt: tall } }) { mut v =>
+            block(mut v, 0.0, 0.0, SIDE, tall, hue(l.panel))
+            block(mut v, 0.0, 0.0, 1.0, tall, hue(l.edge))
+            block(mut v, 1.0, 39.0, SIDE - 1.0, 1.0, hue(l.soft_edge))
+            write(mut v, 35.0, 11.09, 16.8, "Layers", 12.0, HALF, hue(l.ink))
+            let y = lower - HEAD
+            block(mut v, 1.0, y, SIDE - 1.0, 1.0, hue(l.soft_edge))
+            block(mut v, 1.0, y + 35.0, SIDE - 1.0, 1.0, hue(l.soft_edge))
+            write(mut v, 11.0, y + 10.66, 14.7, "Opacity", 10.5, REGULAR, hue(l.dim))
+            write_end(mut v, 226.0, y + 11.0, 14.0, "${round_up(doc.layers[doc.at()].opacity * 100.0).to_u64()}%", 10.0, REGULAR, hue(l.dim))
+        }
+        v.decorative()
+    }
+    draw_icon(mut v, a, "layers-sign", x + 13.0, 213.48, Mark { icon: .Layers, side: 16.0, ink: l.ink, under: l.panel }, 1.0)
+    for k in a.layer_knobs() { draw_knob(mut v, a, k) }
+    slider(mut v, a, "opacity", .Layer, x + 53.47, lower + 9.0, 133.53, doc.layers[doc.at()].opacity.to_f32())
+    // The list, with the top layer first.
+    v.stack("layers", at_box(x + 1.0, HEAD + 40.0)) { mut v =>
+        v.scroll("list", ui.Box { w: .Fixed { pt: SIDE - 1.0 }, h: .Fixed { pt: (lower - HEAD - 40.0).max(1.0) } }) { mut v =>
+            v.col("rows", ui.Box { pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 }, gap: 2.0 }) { mut v =>
+                let n = doc.layers.len()
+                for r in 0..n { draw_row(mut v, a, n - 1 - r) }
+            }
+        }
+    }
+}
+
+pub fn eye_mark(l: Look, visible: bool, on: bool, hot: bool) -> Mark {
+    let under = if hot { l.hover } else if on { l.tint } else { l.panel }
+    Mark { icon: if visible { .Eye } else { .EyeOff }, side: 16.0, ink: if hot || on { l.ink } else { l.dim }, under }
+}
+
+priv fn draw_row(mut v: ui.View<Msg>, a: App, i: u64) {
+    let l: view Look = a.look
+    let doc: view Doc = a.c.doc
+    let y: view Layer = doc.layers[i]
+    let on = y.id == doc.active
+    let id = y.id
+    v.stack_ix(id, ui.Box { w: .Fixed { pt: 223.0 }, h: .Fixed { pt: 52.0 } }) { mut v =>
+        let style = if on { ui.Style { bg: .Some(hue(l.tint)), hover_bg: .Some(hue(l.tint)), pressed_bg: .Some(hue(l.tint)), border_w: 1.0, border: .Some(hue(l.tint_edge)), radius: 5.0, ..quiet() } } else { ui.Style { hover_bg: .Some(hue(l.hover)), pressed_bg: .Some(hue(l.hover)), radius: 5.0, ..quiet() } }
+        v.button_box("press", y.name, .Fill, .Fill, v.style(style), .Tap(.Layer(id)))
+        v.on_input { move e => if e.kind is .Down { button: .Left, clicks: 2 } && e.x > 95.0 { .Send(.Tap(.Rename(id))) } else { .Pass } }
+        let show: f32 = if y.visible { 1.0 } else { 0.5 }
+        v.stack("thumb", at_box(37.0, 6.0)) { mut v =>
+            v.stack("frame", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 40.0 }, style: v.style(ui.Style { border_w: 1.0, border: .Some(hue(l.line)), radius: 3.0, clip_children: true, opacity: show }) }) { mut v =>
+                if !a.art.checks.is_none() { v.image("checks", ui.Size { w: 50.0, h: 38.0 }, a.art.checks) }
+                for t in a.art.thumbs { if t.layer == id {
+                    // The whole picture fits, as large as it goes.
+                    let k = (50.0 / doc.w.to_f32()).min(38.0 / doc.h.to_f32())
+                    let (tw, th) = (doc.w.to_f32() * k, doc.h.to_f32() * k)
+                    v.stack("small", at_box((50.0 - tw) / 2.0, (38.0 - th) / 2.0)) { mut v => v.image("it", ui.Size { w: tw, h: th }, t.image) }
+                } }
+            }
+            v.decorative()
+        }
+        v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let place = if i == 0 { "bottom" } else if i + 1 == doc.layers.len() { "top" } else { "#${i + 1}" }
+            v.stack("name", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: show, clip_children: true }) }) { mut v =>
+                if a.naming != .Some(id) { write(mut v, 95.0, 10.8, 16.1, fitted(mut v, y.name, 11.5, if on { HALF } else { REGULAR }, 120.0), 11.5, if on { HALF } else { REGULAR }, hue(l.ink)) }
+                write(mut v, 95.0, 27.89, 13.3, "${round_up(y.opacity * 100.0).to_u64()}% · ${place}", 9.5, REGULAR, hue(l.dim))
+            }
+            v.decorative()
+        }
+        v.stack("eye", at_box(7.0, 14.0)) { mut v =>
+            let eye = v.scope_id().child("press")
+            let hot = v.is_hovered(eye)
+            v.button_box("press", if y.visible { "Hide ${y.name}" } else { "Show ${y.name}" }, .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, v.style(ui.Style { hover_bg: .Some(hue(l.hover)), pressed_bg: .Some(hue(l.hover)), radius: 4.0, ..quiet() }), .Tap(.Eye(id)))
+            draw_icon(mut v, a, "icon", 4.0, 4.0, eye_mark(l, y.visible, on, hot), 1.0)
+        }
+        if a.naming == .Some(id) {
+            v.stack("naming", at_box(95.0, 7.84)) { mut v =>
+                v.stack("room", ui.Box { w: .Fixed { pt: 121.0 }, h: .Fixed { pt: 22.0 } }) { mut v =>
+                    v.field("name", "Layer name", a.name, ui.FieldSpec { h: .Fill, style: v.style(ui.Style { bg: .Some(hue(l.field)), border_w: 1.0, border: .Some(hue(l.accent)), hover_border: .Some(hue(l.accent)), pressed_border: .Some(hue(l.accent)), radius: 3.0, font: type_of(11.5, REGULAR), color: .Some(hue(l.ink)), pad: ui.Insets { left: 5.0, top: 0.0, right: 5.0, bottom: 0.0 } }) }) { move s => .Name(s) }
+                    v.on_key(.Enter, ui.Mods {}, .Tap(.Named { keep: true }))
+                    v.on_key(.Escape, ui.Mods {}, .Tap(.Named { keep: false }))
+                }
+            }
+        }
+    }
+}
+
+/// `text` cut to `width` points, with an ellipsis when something was cut.
+pub fn fitted(mut v: ui.View<Msg>, text: str, size: f32, face: u8, width: f32) -> str {
+    let font = type_of(size, face)
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let end = text.len()
+    while end > 0 { end = before(text, end); let s = "${text[0..end]}…"; if v.measure_text(s, font) <= width { return s } }
+    "…"
+}
+
+// ---- Menus
+
+pub struct Line { label: str, keys: str = "", act: Act = .Fit, off: bool = false }
+
+/// The lines of a menu. One without words is a line between others.
+pub fn App.menu_lines(a: App, m: u64) -> Vec<Line> {
+    match m {
+        0 => [Line { label: "New", keys: "⌘N", act: .New }, Line { label: "Open…", keys: "⌘O", act: .Open }, Line { label: "" }, Line { label: "Export PNG…", keys: "⌘S", act: .Export }]
+        1 => [
+            Line { label: "Undo", keys: "⌘Z", act: .Undo, off: !a.c.doc.history.can_undo() }, Line { label: "Redo", keys: "⌘⇧Z", act: .Redo, off: !a.c.doc.history.can_redo() }, Line { label: "" }
+            Line { label: "Cut", keys: "⌘X", act: .Cut }, Line { label: "Copy", keys: "⌘C", act: .Copy }, Line { label: "Paste", keys: "⌘V", act: .Paste }, Line { label: "" }
+            Line { label: "Select All", keys: "⌘A", act: .SelectAll }, Line { label: "Clear Selection", keys: "Delete", act: .ClearPicked, off: !a.c.has_selection() }
+        ]
+        _ => [
+            Line { label: "Zoom In", keys: "⌘+", act: .ZoomIn }, Line { label: "Zoom Out", keys: "⌘−", act: .ZoomOut }, Line { label: "Actual Size", keys: "⌘1", act: .Actual }, Line { label: "Fit to Window", keys: "⌘0", act: .Fit }, Line { label: "" }
+            Line { label: if a.look.dark { "Light Mode" } else { "Dark Mode" }, keys: "Shift+D", act: .Shade }
+        ]
+    }
+}
+
+priv fn draw_menu(mut v: ui.View<Msg>, a: App, m: u64) {
+    let l: view Look = a.look
+    let lines = a.menu_lines(m)
+    let tall: f32 = 12.0
+    for x in lines { tall += if x.label.len() == 0 { 9.0 } else { 28.0 } }
+    // Anything else that is pressed only closes the menu, like a press on the canvas.
+    let x = [8.0f32, 46.95, 88.06][m]
+    v.stack("menu", at_box(x, 62.0)) { mut v =>
+        let panel = v.style(ui.Style { bg: .Some(hue(l.panel)), border_w: 1.0, border: .Some(hue(l.edge)), radius: 7.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: if l.dark { 0.5 } else { 0.16 }, overlay: true, blocks_input: false })
+        v.stack("box", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: tall }, style: panel }) { mut v =>
+            v.col("lines", ui.Box { pad: ui.Insets { left: 5.0, top: 5.0, right: 5.0, bottom: 5.0 } }) { mut v =>
+                for i in 0..lines.len() {
+                    let line: view Line = lines[i]
+                    if line.label.len() == 0 { v.stack_ix(i, ui.Box { h: .Fixed { pt: 9.0 } }) { mut v => block(mut v, 6.0, 4.0, 178.0, 1.0, hue(l.soft_edge)) }; continue }
+                    v.stack_ix(i, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
+                        let ink = if line.off { wash(l.panel, l.faint, 0.55) } else { hue(l.ink) }
+                        let over = if line.off { ui.Color.clear() } else { hue(l.hover) }
+                        v.button_box("press", line.label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(over), pressed_bg: .Some(over), color: .Some(ink), hover_color: .Some(ink), pressed_color: .Some(ink), font: type_of(12.0, REGULAR), radius: 4.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }), if line.off { .None } else { .Tap(.Do(line.act)) })
+                        v.stack("keys", ui.Box { w: .Fill, h: .Fill }) { mut v => write_end(mut v, 180.0, 6.65, 14.7, line.keys, 10.5, REGULAR, if line.off { wash(l.panel, l.faint, 0.43) } else { wash(l.panel, l.ink, 0.78) }); v.decorative() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Keys
+
+priv fn draw_keys(mut v: ui.View<Msg>, a: App) {
+    if a.covered() {
+        v.key(.Escape, ui.Mods {}, .Tap(.Close))
+        return
+    }
+    if a.menu.is_some() { v.key(.Escape, ui.Mods {}, .Tap(.CloseMenu)) }
+    let cmd = ui.Mods { cmd: true }
+    let more = ui.Mods { cmd: true, shift: true }
+    let keys: [(str, Act); 15] = [
+        ("z", .Undo), ("y", .Redo), ("c", .Copy), ("x", .Cut), ("v", .Paste), ("a", .SelectAll), ("d", .Apply), ("s", .Export), ("o", .Open), ("n", .New), ("=", .ZoomIn), ("+", .ZoomIn), ("-", .ZoomOut), ("0", .Fit), ("1", .Actual)
+    ]
+    for (k, act) in keys { v.key(.Char { ch: k.byte(0).to_u32() }, cmd, .Tap(.Do(act))) }
+    v.key(.Char { ch: 'z' }, more, .Tap(.Do(.Redo)))
+    v.key(.Char { ch: 'x' }, more, .Tap(.Do(.Crop)))
+    v.key(.Char { ch: '=' }, more, .Tap(.Do(.ZoomIn)))
+    v.key(.Char { ch: '+' }, more, .Tap(.Do(.ZoomIn)))
+}
+
+impl ui.App<Msg> for App {
+    fn draw(a: App, mut v: ui.View<Msg>) { draw_window(mut v, a) }
+    fn on(mut a: App, msg: Msg, mut cmds: ui.Cmds<Msg>) { a.hear(msg.clone()); if a.focus is .Some(id) { cmds.focus(id) } }
+}
