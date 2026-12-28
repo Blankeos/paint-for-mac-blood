@@ -1,0 +1,190 @@
+namespace paint
+
+priv fn table() -> Canvas { let c = Canvas.new(Doc.new(200, 100, true, "Untitled")); c.lay_out(400.0, 300.0); c.actual_size(); c }
+priv fn drag(mut c: Canvas, from: Pt, to: Pt) { let (a, b) = (c.to_view(from), c.to_view(to)); c.down(a, .Left, Held {}, 1); c.moved_to(b, Held {}); c.up(b, Held {}) }
+priv fn pt(x: f64, y: f64) -> Pt { Pt { x, y } }
+priv fn px(c: Canvas, x: u64, y: u64) -> u32 { c.doc.layers[c.doc.at()].pix.at(x, y) }
+
+
+test "a brush paints a line, and undo takes it away" {
+    let c = table()
+    drag(mut c, pt(20.0, 50.0), pt(100.0, 50.0))
+    assert px(c, 60, 50) == BLACK && px(c, 60, 57) == BLACK && px(c, 60, 60) == WHITE && c.doc.dirty()
+    c.undo()
+    assert px(c, 60, 50) == WHITE && !c.doc.dirty()
+    c.redo()
+    assert px(c, 60, 50) == BLACK
+}
+
+test "the right button paints with the second colour, and the eraser with paper" {
+    let c = table()
+    c.second = 0xff0000
+    let v = c.to_view(pt(30.0, 30.0))
+    c.down(v, .Right, Held {}, 1)
+    c.up(v, Held {})
+    assert px(c, 30, 30) == rgba(255, 0, 0, 255) && c.inked == 0
+    c.take_tool(.Eraser)
+    drag(mut c, pt(30.0, 30.0), pt(31.0, 30.0))
+    assert px(c, 30, 30) == WHITE
+    c.on_layers { mut d => d.add_layer() }
+    c.take_tool(.Brush)
+    drag(mut c, pt(30.0, 30.0), pt(60.0, 30.0))
+    c.take_tool(.Eraser)
+    drag(mut c, pt(30.0, 30.0), pt(31.0, 30.0))
+    assert px(c, 30, 30) >> 24 == 0 && px(c, 60, 30) == BLACK
+}
+
+test "a selection lifts, moves and lands as one step" {
+    let c = table()
+    c.doc.layers[0].pix.fill(Area { x: 10, y: 10, w: 10, h: 10 }, BLACK)
+    c.doc.touch(Area { x: 10, y: 10, w: 10, h: 10 })
+    let _ = c.doc.keep()
+    c.take_tool(.Select)
+    drag(mut c, pt(10.0, 10.0), pt(40.0, 40.0))
+    assert c.box() == .Some(Transform { cx: 25.0, cy: 25.0, w: 30.0, h: 30.0 }) && c.lifted.is_none()
+    drag(mut c, pt(25.0, 25.0), pt(75.0, 45.0))
+    assert c.lifted.is_some() && px(c, 12, 12) == WHITE
+    let all = c.flatten()
+    assert all.at(62, 32) == BLACK
+    c.settle()
+    assert px(c, 62, 32) == BLACK && px(c, 12, 12) == WHITE && !c.has_selection()
+    c.undo()
+    assert px(c, 12, 12) == BLACK && px(c, 62, 32) == WHITE
+}
+
+test "Escape puts a lifted piece back, and undo lands it first" {
+    let c = table()
+    drag(mut c, pt(20.0, 20.0), pt(21.0, 20.0))
+    c.select_all()
+    assert c.shift_by(10.0, 0.0)
+    c.cancel_selection()
+    assert px(c, 20, 20) == BLACK && !c.has_selection()
+    c.select_all()
+    let _ = c.shift_by(50.0, 0.0)
+    c.undo()
+    assert px(c, 20, 20) == BLACK && px(c, 70, 20) == WHITE && c.doc.history.can_redo()
+}
+
+test "Alt-dragging leaves the original" {
+    let c = table()
+    drag(mut c, pt(20.0, 20.0), pt(21.0, 20.0))
+    c.take_tool(.Select)
+    drag(mut c, pt(5.0, 5.0), pt(35.0, 35.0))
+    let (a, b) = (c.to_view(pt(20.0, 20.0)), c.to_view(pt(120.0, 20.0)))
+    c.down(a, .Left, Held { alt: true }, 1)
+    c.moved_to(b, Held { alt: true })
+    c.up(b, Held {})
+    c.settle()
+    assert px(c, 20, 20) == BLACK && px(c, 120, 20) == BLACK
+}
+
+test "the handles scale and turn, and Shift snaps" {
+    let c = table()
+    c.take_tool(.Select)
+    drag(mut c, pt(50.0, 20.0), pt(90.0, 40.0))
+    assert c.grip(c.to_view(pt(90.0, 40.0))) == .Side { handle: .SE } && c.grip(c.to_view(pt(70.0, 30.0))) == .Body
+    let from = c.to_view(pt(90.0, 40.0))
+    c.down(from, .Left, Held {}, 1)
+    c.moved_to(c.to_view(pt(130.0, 60.0)), Held {})
+    assert c.label() == "80 × 40 px"
+    c.up(c.to_view(pt(130.0, 60.0)), Held {})
+    assert c.box() == .Some(Transform { cx: 90.0, cy: 40.0, w: 80.0, h: 40.0 })
+    let top = c.to_view(pt(90.0, 20.0))
+    assert c.grip(Pt { x: top.x, y: top.y - 24.0 }) == .Turn
+    c.down(Pt { x: top.x, y: top.y - 24.0 }, .Left, Held {}, 1)
+    c.moved_to(c.to_view(pt(150.0, 41.0)), Held { shift: true })
+    assert c.label() == "+90° · snapped 15°" && c.pointer_kind() == .Grabbing
+    c.up(c.to_view(pt(150.0, 41.0)), Held { shift: true })
+    assert c.turning && c.label() == ""
+}
+
+test "crop, clear and delete use the selection" {
+    let c = table()
+    assert !c.crop() && !c.delete_selection()
+    drag(mut c, pt(20.0, 20.0), pt(21.0, 20.0))
+    c.take_tool(.Select)
+    drag(mut c, pt(10.0, 10.0), pt(60.0, 40.0))
+    assert c.delete_selection() && px(c, 20, 20) == WHITE
+    c.undo()
+    drag(mut c, pt(10.0, 10.0), pt(60.0, 40.0))
+    assert c.crop() && c.doc.w == 50 && c.doc.h == 30 && px(c, 10, 10) == BLACK
+    assert c.clear() && !c.clear()
+}
+
+test "turning a selection keeps its middle" {
+    let c = table()
+    c.doc.layers[0].pix.put(50, 20, BLACK)
+    c.doc.touch(Area { x: 50, y: 20, w: 1, h: 1 })
+    c.marquee = .Some(Frame { x: 50.0, y: 20.0, w: 40.0, h: 20.0 })
+    assert c.turn(true) && c.marquee == .Some(Frame { x: 60.0, y: 10.0, w: 20.0, h: 40.0 }) && px(c, 79, 10) == BLACK
+    assert c.flip(.Horizontal) && px(c, 60, 10) == BLACK
+}
+
+test "shapes: too small makes no step, Shift squares them" {
+    let c = table()
+    c.take_tool(.Rect)
+    c.size = 2.0
+    drag(mut c, pt(10.0, 10.0), pt(10.5, 30.0))
+    assert !c.doc.dirty()
+    let (a, b) = (c.to_view(pt(10.0, 10.0)), c.to_view(pt(50.0, 30.0)))
+    c.filled = true
+    c.down(a, .Left, Held {}, 1)
+    c.moved_to(b, Held { shift: true })
+    c.up(b, Held { shift: true })
+    assert px(c, 49, 49) == BLACK && px(c, 50, 50) == WHITE && px(c, 10, 10) == BLACK
+}
+
+test "fill and the eyedropper report" {
+    let c = table()
+    c.take_tool(.Fill)
+    c.color = 0x00ff00
+    drag(mut c, pt(5.0, 5.0), pt(5.0, 5.0))
+    assert px(c, 199, 99) == rgba(0, 255, 0, 255) && c.says.len() == 0
+    drag(mut c, pt(5.0, 5.0), pt(5.0, 5.0))
+    c.take_tool(.Eyedropper)
+    c.down(c.to_view(pt(3.0, 3.0)), .Right, Held {}, 1)
+    assert c.says[0] == .Same && c.says[1] == .Picked { rgb: 0x00ff00, second: true }
+}
+
+test "text becomes pixels when another tool is picked" {
+    let c = table()
+    c.take_tool(.Text)
+    drag(mut c, pt(30.4, 20.0), pt(30.4, 20.0))
+    assert c.draft is .Some(d) && d.x == 30.0 && c.pointer_kind() == .Text
+    c.draft = .Some(Draft { x: 30.0, y: 20.0, typing: Typing { text: "hi" } })
+    c.ink = Pix.new(4, 4, BLACK)
+    c.ink_x = -2
+    c.ink_y = 1
+    c.take_tool(.Brush)
+    assert px(c, 28, 21) == BLACK && px(c, 32, 21) == WHITE && c.draft.is_none() && c.doc.dirty() && c.says == [.TextStart, .TextEnd]
+}
+
+test "zoom keeps the point under the pointer, and fitting centres" {
+    let c = table()
+    c.fit()
+    assert (c.zoom - 1.775).abs() < 0.001 && c.fits
+    let p = c.to_doc(pt(100.0, 100.0))
+    c.zoom_at(8.0, 100.0, 100.0)
+    let q = c.to_doc(pt(100.0, 100.0))
+    assert (p.x - q.x).abs() < 0.07 && (p.y - q.y).abs() < 0.07 && !c.fits
+    c.zoom_at(1000.0, 0.0, 0.0)
+    assert c.zoom == ZOOM_MOST
+    c.actual_size()
+    assert c.pan_x == 100.0 && c.pan_y == 100.0
+    c.lay_out(500.0, 300.0)
+    assert c.pan_x == 150.0
+    c.wheel(0.0, 10.0, false, true, pt(0.0, 0.0))
+    assert c.pan_x == 140.0 && c.pan_y == 100.0
+}
+
+test "losing the pointer keeps the stroke so far" {
+    let c = table()
+    c.down(c.to_view(pt(20.0, 20.0)), .Left, Held {}, 1)
+    c.moved_to(c.to_view(pt(60.0, 20.0)), Held {})
+    c.abort()
+    assert c.mode is .Idle && px(c, 60, 20) == BLACK && c.doc.history.can_undo()
+    c.take_tool(.Select)
+    c.down(c.to_view(pt(20.0, 20.0)), .Left, Held {}, 1)
+    c.abort()
+    assert !c.has_selection()
+}

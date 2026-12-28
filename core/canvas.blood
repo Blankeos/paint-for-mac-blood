@@ -1,0 +1,711 @@
+/// The picture on the table: what the pointer does to it, what is picked, and where it sits in the window.
+namespace paint
+
+pub const ZOOM_LEAST: f64 = 0.05
+pub const ZOOM_MOST: f64 = 32.0
+
+@derive(Copy, Eq, Show) pub enum Button { Left, Middle, Right }
+@derive(Copy, Eq, Show) pub struct Held { shift: bool = false, alt: bool = false }
+
+/// What happened that the rest of the app must know.
+@derive(Copy, Eq, Show) pub enum Say { Same, SeeThrough, Picked { rgb: u32, second: bool }, TextStart, TextEnd }
+
+@derive(Copy, Eq, Show) pub enum Pointer { Arrow, Nothing, Grab, Grabbing, Move, Text, Cross, WestEast, NorthSouth, Rising, Falling }
+
+/// A place on the box around a selection.
+@derive(Copy, Eq, Show) pub enum Grip { None, Body, Turn, Side { handle: Handle } }
+
+@derive(Copy, Eq, Show) pub enum Mode {
+    Idle
+    Pan { from: Pt, x: f64, y: f64 }
+    Stroke { last: Pt, mid: Pt }
+    Shape { tool: Tool, start: Pt, end: Pt }
+    Marquee { start: Pt, end: Pt }
+    /// Dragging the box: its body, a handle, or the handle that turns it.
+    Drag { grip: Grip, start: Transform, from: Pt, snapped: bool }
+}
+
+pub struct Draft { x: f64, y: f64, typing: Typing }
+
+pub struct Canvas {
+    doc: Doc
+    // The tool in hand.
+    tool: Tool = .Brush
+    color: u32 = 0x000000
+    second: u32 = 0xffffff
+    /// The colour of the stroke that is being made: the second one for the right button.
+    inked: u32 = 0x000000
+    size: f64 = 16.0
+    filled: bool = false
+    tolerance: u32 = 32
+    space: bool = false
+    mode: Mode = .Idle
+    // What is picked.
+    marquee: Option<Frame> = .None
+    float: Pix = Pix { w: 0, h: 0, px: [] }
+    /// Where the lifted pixels were, and whether they still are: an Alt-drag takes a copy.
+    cut: Area = Area {}
+    copied: bool = false
+    moved: bool = false
+    lifted: Option<Transform> = .None
+    /// The turning handle was used last, so the arrow keys turn too.
+    turning: bool = false
+    // Text that is still being typed. The window draws it into `ink`, whose corner sits at `ink_x`, `ink_y`.
+    draft: Option<Draft> = .None
+    ink: Pix = Pix { w: 0, h: 0, px: [] }
+    ink_x: i64 = 0
+    ink_y: i64 = 0
+    // Where the picture sits.
+    zoom: f64 = 1.0
+    pan_x: f64 = 0.0
+    pan_y: f64 = 0.0
+    vw: f64 = 0.0
+    vh: f64 = 0.0
+    fits: bool = true
+    fit_most: f64 = 1.0
+    // The pointer, in the picture, when it is over the window.
+    pointer: Option<Pt> = .None
+    pointer_view: Pt = Pt {}
+    says: Vec<Say>
+    /// Goes up whenever a step is made or undone.
+    era: u64 = 0
+}
+
+pub fn Canvas.new(move doc: Doc) -> Canvas { Canvas { doc, says: [] } }
+
+/// Another picture altogether.
+pub fn Canvas.open(mut c: Canvas, move doc: Doc) {
+    c.drop_text()
+    c.mode = .Idle
+    c.unpick()
+    c.doc = doc
+    c.era += 1
+    c.fit_to(1.0)
+}
+
+priv fn Canvas.idle(c: Canvas) -> bool { c.mode is .Idle }
+
+priv fn Canvas.keep(mut c: Canvas) -> bool { if c.doc.keep() { c.era += 1; true } else { false } }
+
+// ---- Where it sits
+
+pub fn Canvas.lay_out(mut c: Canvas, w: f64, h: f64) {
+    let (ow, oh) = (c.vw, c.vh)
+    let (nw, nh) = (round_up(w).max(1.0), round_up(h).max(1.0))
+    if ow == nw && oh == nh { return }
+    c.vw = nw
+    c.vh = nh
+    if c.fits || ow == 0.0 { c.fit_to(c.fit_most); return }
+    c.pan_x = round_up(c.pan_x + (nw - ow) / 2.0)
+    c.pan_y = round_up(c.pan_y + (nh - oh) / 2.0)
+}
+
+pub fn Canvas.fit_to(mut c: Canvas, most: f64) {
+    c.fits = true
+    c.fit_most = most
+    if c.vw == 0.0 { return }
+    let pad = clamp_to(c.vw.min(c.vh) * 0.075, 22.0, 56.0)
+    let (w, h) = (c.doc.w.to_f64(), c.doc.h.to_f64())
+    let k = ((c.vw - pad * 2.0).max(1.0) / w).min((c.vh - pad * 2.0).max(1.0) / h).min(most)
+    c.zoom = clamp_to(k, ZOOM_LEAST, ZOOM_MOST)
+    c.centre()
+}
+
+priv fn Canvas.centre(mut c: Canvas) {
+    c.pan_x = round_up((c.vw - c.doc.w.to_f64() * c.zoom) / 2.0)
+    c.pan_y = round_up((c.vh - c.doc.h.to_f64() * c.zoom) / 2.0)
+}
+
+pub fn Canvas.fit(mut c: Canvas) { c.fit_to(8.0) }
+pub fn Canvas.actual_size(mut c: Canvas) { c.zoom = 1.0; c.centre(); c.fits = false }
+pub fn Canvas.zoom_step(mut c: Canvas, closer: bool) { c.zoom_at(c.zoom * if closer { 1.25 } else { 0.8 }, c.vw / 2.0, c.vh / 2.0) }
+
+/// Zooms with the point under `x`, `y` staying where it is.
+pub fn Canvas.zoom_at(mut c: Canvas, zoom: f64, x: f64, y: f64) {
+    let to = clamp_to(zoom, ZOOM_LEAST, ZOOM_MOST)
+    if (to - c.zoom).abs() < 0.0001 { return }
+    let p = c.to_doc(Pt { x, y })
+    c.zoom = to
+    c.pan_x = round_up(x - p.x * to)
+    c.pan_y = round_up(y - p.y * to)
+    c.fits = false
+}
+
+pub fn Canvas.wheel(mut c: Canvas, dx: f64, dy: f64, zooms: bool, across: bool, at: Pt) {
+    if zooms { c.zoom_at(c.zoom * (0.0 - dy * 0.002).exp(), at.x, at.y); return }
+    let (x, y) = if across && dx == 0.0 { (dy, 0.0f64) } else { (dx, dy) }
+    c.pan_x = round_up(c.pan_x - x)
+    c.pan_y = round_up(c.pan_y - y)
+    c.fits = false
+}
+
+pub fn Canvas.to_doc(c: Canvas, v: Pt) -> Pt { Pt { x: (v.x - c.pan_x) / c.zoom, y: (v.y - c.pan_y) / c.zoom } }
+pub fn Canvas.to_view(c: Canvas, p: Pt) -> Pt { Pt { x: c.pan_x + p.x * c.zoom, y: c.pan_y + p.y * c.zoom } }
+priv fn Canvas.hold_in(c: Canvas, p: Pt) -> Pt { Pt { x: clamp_to(p.x, 0.0, c.doc.w.to_f64()), y: clamp_to(p.y, 0.0, c.doc.h.to_f64()) } }
+priv fn Canvas.inside(c: Canvas, p: Pt) -> bool { p.x >= 0.0 && p.y >= 0.0 && p.x <= c.doc.w.to_f64() && p.y <= c.doc.h.to_f64() }
+
+/// The pixel a point falls in.
+priv fn Canvas.pixel(c: Canvas, p: Pt) -> (u64, u64) {
+    (clamp_to(p.x.floor(), 0.0, (c.doc.w - 1).to_f64()).to_u64(), clamp_to(p.y.floor(), 0.0, (c.doc.h - 1).to_f64()).to_u64())
+}
+
+/// The pixel under the pointer, when it is over the paper.
+pub fn Canvas.under_pointer(c: Canvas) -> Option<(u64, u64)> {
+    if c.pointer is .Some(p) { if c.inside(p) { return .Some(c.pixel(p)) } }
+    .None
+}
+
+// ---- Options
+
+pub fn Canvas.take_tool(mut c: Canvas, t: Tool) {
+    if t == c.tool { return }
+    c.commit_text()
+    if t != .Select && c.has_selection() { c.settle() }
+    c.tool = t
+}
+
+// ---- Selection
+
+pub fn Canvas.has_selection(c: Canvas) -> bool { c.lifted.is_some() || c.picked().is_some() }
+
+priv fn Canvas.picked(c: Canvas) -> Option<Frame> {
+    if c.marquee is .Some(f) { if f.w >= 1.0 && f.h >= 1.0 { return .Some(f) } }
+    .None
+}
+
+/// The box to draw handles on.
+pub fn Canvas.box(c: Canvas) -> Option<Transform> {
+    if c.lifted is .Some(t) { return .Some(t) }
+    if c.picked() is .Some(f) { .Some(transform_of(f)) } else { .None }
+}
+
+pub fn Canvas.unpick(mut c: Canvas) {
+    c.marquee = .None
+    c.float = Pix.empty()
+    c.cut = Area {}
+    c.copied = false
+    c.moved = false
+    c.lifted = .None
+    c.turning = false
+}
+
+/// The whole pixels of a box, inside the picture.
+priv fn Canvas.pixels_of(c: Canvas, f: Frame) -> Area {
+    let p = c.hold_in(Pt { x: round_up(f.x), y: round_up(f.y) })
+    let w = clamp_to(round_up(f.w), 0.0, c.doc.w.to_f64() - p.x)
+    let h = clamp_to(round_up(f.h), 0.0, c.doc.h.to_f64() - p.y)
+    Area { x: p.x.to_u64(), y: p.y.to_u64(), w: w.to_u64(), h: h.to_u64() }
+}
+
+pub fn frame_of_area(a: Area) -> Frame { Frame { x: a.x.to_f64(), y: a.y.to_f64(), w: a.w.to_f64(), h: a.h.to_f64() } }
+
+/// Takes the picked pixels off the layer, or a copy of them.
+pub fn Canvas.lift(mut c: Canvas, copy: bool) -> bool {
+    if !c.idle() { return false }
+    c.commit_text()
+    if c.lifted.is_some() { return true }
+    let .Some(f) = c.marquee else { return false }
+    let a = c.pixels_of(f)
+    if a.is_empty() { return false }
+    let i = c.doc.at()
+    c.float = c.doc.layers[i].pix.cut(a)
+    c.copied = copy
+    c.cut = a
+    if !copy {
+        let under = c.doc.under()
+        c.doc.layers[i].pix.fill(a, under)
+        c.doc.touch(a)
+    }
+    c.marquee = .Some(frame_of_area(a))
+    c.lifted = .Some(transform_of(frame_of_area(a)))
+    c.moved = false
+    true
+}
+
+/// Puts the lifted pixels back where they were.
+priv fn Canvas.put_back(mut c: Canvas) {
+    if c.lifted.is_none() || c.copied { return }
+    let i = c.doc.at()
+    let a = c.cut
+    c.doc.layers[i].pix.paste(c.float, a.x.to_i64(), a.y.to_i64())
+    c.doc.touch(a)
+}
+
+priv fn Canvas.stamp(mut c: Canvas) {
+    let .Some(t) = c.lifted else { return }
+    let i = c.doc.at()
+    let all = c.doc.whole()
+    c.doc.layers[i].pix.stamp(c.float, t, all)
+    c.doc.touch(c.spread(t))
+}
+
+/// The pixels a lifted piece can touch.
+pub fn Canvas.spread(c: Canvas, t: Transform) -> Area { let b = t.bounds(); area_around(b.x, b.y, b.x + b.w, b.y + b.h, c.doc.w, c.doc.h) }
+
+/// Presses the lifted piece down, or lets go of what is picked.
+pub fn Canvas.settle(mut c: Canvas) {
+    if !c.idle() { return }
+    if c.lifted.is_some() && c.moved { c.stamp(); c.unpick(); let _ = c.keep(); return }
+    c.put_back()
+    c.unpick()
+}
+
+pub fn Canvas.cancel_selection(mut c: Canvas) { if c.idle() { c.put_back(); c.unpick() } }
+
+pub fn Canvas.select_all(mut c: Canvas) {
+    if !c.idle() { return }
+    c.settle()
+    c.marquee = .Some(frame_of_area(c.doc.whole()))
+}
+
+pub fn Canvas.shift_by(mut c: Canvas, dx: f64, dy: f64) -> bool {
+    if !c.idle() || !c.has_selection() || !c.lift(false) { return false }
+    if c.lifted is .Some(t) { c.place(Transform { cx: t.cx + dx, cy: t.cy + dy, ..t }) }
+    true
+}
+
+pub fn Canvas.turn_by(mut c: Canvas, degrees: f64) {
+    if !c.idle() || !c.has_selection() || !c.lift(false) { return }
+    if c.lifted is .Some(t) { c.place(Transform { angle: tidy_angle(t.angle + degrees * PI / 180.0), ..t }) }
+}
+
+priv fn Canvas.place(mut c: Canvas, t: Transform) {
+    let next = Transform { w: t.w.max(1.0), h: t.h.max(1.0), ..t }
+    if c.lifted == .Some(next) { return }
+    c.lifted = .Some(next)
+    c.moved = true
+}
+
+/// Handles around the selection, or around the whole layer when nothing is picked.
+pub fn Canvas.free_transform(mut c: Canvas) -> bool {
+    if !c.idle() { return false }
+    c.commit_text()
+    c.tool = .Select
+    if c.marquee.is_none() && c.lifted.is_none() { c.marquee = .Some(frame_of_area(c.doc.whole())) }
+    c.lift(false)
+}
+
+pub fn Canvas.delete_selection(mut c: Canvas) -> bool {
+    if !c.idle() || !c.has_selection() { return false }
+    if c.lifted.is_some() {
+        let gone = !c.copied
+        c.unpick()
+        if gone { let _ = c.keep() }
+        return true
+    }
+    if c.marquee is .Some(f) { let a = c.pixels_of(f); c.wipe_area(a) }
+    c.unpick()
+    let _ = c.keep()
+    true
+}
+
+priv fn Canvas.wipe_area(mut c: Canvas, a: Area) { let i = c.doc.at(); let u = c.doc.under(); c.doc.layers[i].pix.fill(a, u); c.doc.touch(a) }
+
+/// Presses down what is lifted, lets go, and says which pixels were picked.
+priv fn Canvas.used_up(mut c: Canvas) -> Option<Area> {
+    let a = Area {}
+    if c.lifted is .Some(t) { a = c.spread(t); if c.moved { c.stamp() } else { c.put_back() } } else if c.marquee is .Some(f) { a = c.pixels_of(f) }
+    c.unpick()
+    if a.is_empty() { .None } else { .Some(a) }
+}
+
+// ---- The whole picture, or what is picked
+
+pub fn Canvas.flip(mut c: Canvas, axis: Axis) -> bool {
+    if !c.idle() { return false }
+    c.commit_text()
+    if c.has_selection() {
+        let .Some(a) = c.used_up() else { return false }
+        let i = c.doc.at()
+        let piece = c.doc.layers[i].pix.cut(a).flip(axis)
+        c.doc.layers[i].pix.paste(piece, a.x.to_i64(), a.y.to_i64())
+        c.doc.touch(a)
+        c.marquee = .Some(frame_of_area(a))
+        let _ = c.keep()
+        return true
+    }
+    c.doc.flip(axis)
+    c.era += 1
+    true
+}
+
+pub fn Canvas.turn(mut c: Canvas, clockwise: bool) -> bool {
+    if !c.idle() { return false }
+    c.commit_text()
+    if c.has_selection() {
+        let .Some(a) = c.used_up() else { return false }
+        let i = c.doc.at()
+        let piece = c.doc.layers[i].pix.cut(a).turn(clockwise)
+        c.wipe_area(a)
+        let x = round_up(a.x.to_f64() + a.w.to_f64() / 2.0 - piece.w.to_f64() / 2.0)
+        let y = round_up(a.y.to_f64() + a.h.to_f64() / 2.0 - piece.h.to_f64() / 2.0)
+        c.doc.layers[i].pix.paste(piece, x.to_i64(), y.to_i64())
+        let on = area_around(x, y, x + piece.w.to_f64(), y + piece.h.to_f64(), c.doc.w, c.doc.h)
+        c.doc.touch(on)
+        c.marquee = if on.is_empty() { .None } else { .Some(frame_of_area(on)) }
+        let _ = c.keep()
+        return true
+    }
+    c.doc.turn(clockwise)
+    c.era += 1
+    c.fit_to(1.0)
+    true
+}
+
+pub fn Canvas.crop(mut c: Canvas) -> bool {
+    if !c.idle() { return false }
+    c.commit_text()
+    let .Some(a) = c.used_up() else { return false }
+    c.doc.crop(a)
+    c.era += 1
+    c.fit_to(1.0)
+    true
+}
+
+pub fn Canvas.resize(mut c: Canvas, w: u64, h: u64, ax: u64, ay: u64) {
+    if !c.idle() { return }
+    c.drop_text()
+    c.cancel_selection()
+    c.doc.resize(w, h, ax, ay)
+    c.era += 1
+    c.fit_to(1.0)
+}
+
+pub fn Canvas.clear(mut c: Canvas) -> bool {
+    if !c.idle() { return false }
+    c.drop_text()
+    c.cancel_selection()
+    if !c.doc.wipe() { return false }
+    c.era += 1
+    true
+}
+
+pub fn Canvas.undo(mut c: Canvas) { if c.idle() { c.drop_text(); c.settle(); c.travel(true) } }
+pub fn Canvas.redo(mut c: Canvas) { if c.idle() { c.drop_text(); c.cancel_selection(); c.travel(false) } }
+
+priv fn Canvas.travel(mut c: Canvas, back: bool) {
+    let (w, h) = (c.doc.w, c.doc.h)
+    if !c.doc.go(back) { return }
+    c.era += 1
+    if c.doc.w != w || c.doc.h != h { c.fit_to(1.0) }
+}
+
+/// Everything in one picture, with what is lifted in its place.
+pub fn Canvas.flatten(mut c: Canvas) -> Pix {
+    let out = c.doc.flatten()
+    if c.lifted is .Some(t) { let all = c.doc.whole(); out.stamp(c.float, t, all) }
+    out
+}
+
+/// What Copy takes, and whether that is a selection.
+pub fn Canvas.taken(mut c: Canvas) -> (Pix, bool) {
+    if c.lifted is .Some(t) {
+        let (w, h) = (round_up(t.w).max(1.0), round_up(t.h).max(1.0))
+        let out = Pix.new(w.to_u64(), h.to_u64(), CLEAR)
+        let all = out.whole()
+        out.stamp(c.float, Transform { cx: w / 2.0, cy: h / 2.0, ..t }, all)
+        return (out, true)
+    }
+    if c.picked() is .Some(f) { let a = c.pixels_of(f); return (c.doc.layers[c.doc.at()].pix.cut(a), true) }
+    (c.flatten(), false)
+}
+
+// ---- Layers
+
+/// Ends whatever was open before the layers change. No while the pointer is busy.
+pub fn Canvas.finish(mut c: Canvas) -> bool {
+    if !c.idle() { return false }
+    c.commit_text()
+    c.settle()
+    true
+}
+
+/// Runs a change of layers, which makes its own step.
+pub fn Canvas.on_layers(mut c: Canvas, f: (mut Doc) -> ()) { if c.finish() { let was = c.doc.step; f(mut c.doc); if c.doc.step != was { c.era += 1 } } }
+pub fn Canvas.pick_layer(mut c: Canvas, id: u64) { if id != c.doc.active && c.doc.find(id).is_some() && c.finish() { c.doc.active = id } }
+pub fn Canvas.fade(mut c: Canvas, id: u64, opacity: f64, live: bool) { if c.idle() { let was = c.doc.step; c.doc.fade(id, opacity, live); if c.doc.step != was { c.era += 1 } } }
+
+// ---- Text
+
+/// Takes what is typed for good.
+pub fn Canvas.commit_text(mut c: Canvas) {
+    let .Some(d) = move std.mem.take(mut c.draft) else { return }
+    c.says.push(.TextEnd)
+    if has_ink(d.typing.text) && c.ink.w > 0 {
+        let i = c.doc.at()
+        let (x, y) = (d.x + c.ink_x.to_f64(), d.y + c.ink_y.to_f64())
+        let (w, h) = (c.ink.w.to_f64(), c.ink.h.to_f64())
+        let all = c.doc.whole()
+        c.doc.layers[i].pix.stamp(c.ink, Transform { cx: x + w / 2.0, cy: y + h / 2.0, w, h }, all)
+        c.doc.touch(area_around(x, y, x + w, y + h, c.doc.w, c.doc.h))
+        let _ = c.keep()
+    }
+    c.ink = Pix.empty()
+}
+
+pub fn Canvas.drop_text(mut c: Canvas) {
+    if c.draft.is_none() { return }
+    c.draft = .None
+    c.ink = Pix.empty()
+    c.says.push(.TextEnd)
+}
+
+// ---- The pointer
+
+pub fn Grip.angle(g: Grip) -> f64 { if g is .Side { handle: h } { match h { .E | .W => 0.0, .NE | .SW => 45.0, .N | .S => 90.0, .NW | .SE => 135.0 } } else { 0.0 } }
+
+/// What part of the box around the selection is at a point of the window.
+pub fn Canvas.grip(c: Canvas, v: Pt) -> Grip {
+    if c.mode is .Marquee { .. } { return .None }
+    let .Some(t) = c.box() else { return .None }
+    let (w, h) = ((t.w * c.zoom).max(1.0), (t.h * c.zoom).max(1.0))
+    let m = c.to_view(Pt { x: t.cx, y: t.cy })
+    let p = spin(v.x - m.x, v.y - m.y, 0.0 - t.angle)
+    if p.x * p.x + (p.y + h / 2.0 + 24.0) * (p.y + h / 2.0 + 24.0) <= 121.0 { return .Turn }
+    for i in 0..8u64 {
+        let k = HANDLES[7 - i]
+        let (sx, sy) = k.pull()
+        if (p.x - sx * w / 2.0).abs() <= 5.5 && (p.y - sy * h / 2.0).abs() <= 5.5 { return .Side { handle: k } }
+    }
+    if p.x.abs() <= w / 2.0 && p.y.abs() <= h / 2.0 { .Body } else { .None }
+}
+
+pub fn Canvas.down(mut c: Canvas, v: Pt, button: Button, held: Held, clicks: u32) {
+    if !c.idle() { return }
+    let p = c.to_doc(v)
+    let inside = c.inside(p)
+    c.pointer = .Some(p)
+    c.pointer_view = v
+    c.turning = false
+    if button == .Middle || c.space || c.tool == .Hand {
+        c.mode = .Pan { from: v, x: c.pan_x, y: c.pan_y }
+        c.fits = false
+        return
+    }
+    let grip = c.grip(v)
+    if grip != .None {
+        if button != .Left { return }
+        if clicks == 2 && grip == .Body { c.settle(); return }
+        let .Some(start) = c.box() else { return }
+        if !c.lift(held.alt && grip == .Body) { return }
+        c.turning = grip == .Turn
+        c.mode = .Drag { grip, start, from: p, snapped: false }
+        return
+    }
+    if c.tool == .Select {
+        if button != .Left { return }
+        c.settle()
+        if !inside { return }
+        let at = c.hold_in(p)
+        c.mode = .Marquee { start: at, end: at }
+        c.marquee = .Some(Frame { x: at.x, y: at.y })
+        return
+    }
+    if !inside { return }
+    let second = button == .Right
+    c.inked = if second { c.second } else { c.color }
+    if held.alt || c.tool == .Eyedropper { c.pick_colour(p, second); return }
+    if c.tool == .Fill { c.pour(p); return }
+    if c.tool == .Text {
+        if second { return }
+        c.commit_text()
+        c.draft = .Some(Draft { x: round_up(p.x), y: round_up(p.y), typing: Typing {} })
+        c.says.push(.TextStart)
+        return
+    }
+    let at = c.hold_in(p)
+    if c.tool.is_brush() {
+        c.mode = .Stroke { last: at, mid: at }
+        c.segment(at, at, at)
+        return
+    }
+    c.mode = .Shape { tool: c.tool, start: at, end: at }
+}
+
+pub fn Canvas.moved_to(mut c: Canvas, v: Pt, held: Held) {
+    let p = c.to_doc(v)
+    c.pointer = .Some(p)
+    c.pointer_view = v
+    let at = c.hold_in(p)
+    match c.mode {
+        .Idle => {}
+        .Pan { from, x, y } => { c.pan_x = round_up(x + v.x - from.x); c.pan_y = round_up(y + v.y - from.y) }
+        .Stroke { last, mid } => {
+            let to = Pt { x: (last.x + at.x) / 2.0, y: (last.y + at.y) / 2.0 }
+            c.segment(mid, last, to)
+            c.mode = .Stroke { last: at, mid: to }
+        }
+        .Shape { tool, start, .. } => { c.mode = .Shape { tool, start, end: if held.shift { square_up(tool, start, at) } else { at } } }
+        .Marquee { start, .. } => { c.mode = .Marquee { start, end: at }; c.marquee = .Some(frame_of(start, at)) }
+        .Drag { grip, start, from, .. } => {
+            match grip {
+                .Side { handle: h } => { let t = start.pull(h, p, held.shift); c.place(t) }
+                .Turn => {
+                    let raw = start.angle_to(p)
+                    c.place(Transform { angle: tidy_angle(if held.shift { snap_angle(raw) } else { raw }), ..start })
+                    c.mode = .Drag { grip, start, from, snapped: held.shift }
+                }
+                _ => c.place(Transform { cx: start.cx + p.x - from.x, cy: start.cy + p.y - from.y, ..start })
+            }
+        }
+    }
+}
+
+pub fn Canvas.up(mut c: Canvas, v: Pt, held: Held) {
+    if c.idle() { return }
+    let p = c.to_doc(v)
+    c.pointer = .Some(p)
+    c.pointer_view = v
+    let at = c.hold_in(p)
+    match c.mode {
+        .Stroke { last, mid } => c.segment(mid, last, at)
+        .Shape { tool, start, .. } => c.shape(tool, start, if held.shift { square_up(tool, start, at) } else { at })
+        .Marquee { start, .. } => {
+            let a = c.pixels_of(frame_of(start, at))
+            c.marquee = if a.w >= 2 && a.h >= 2 { .Some(frame_of_area(a)) } else { .None }
+        }
+        _ => {}
+    }
+    let made = c.mode is .Stroke { .. } | .Shape { .. }
+    c.mode = .Idle
+    c.inked = c.color
+    if made { let _ = c.keep() }
+}
+
+/// The pointer was taken away in the middle of something.
+pub fn Canvas.abort(mut c: Canvas) {
+    let was = c.mode
+    c.mode = .Idle
+    c.inked = c.color
+    match was {
+        .Stroke { last, mid } => { c.segment(mid, last, last); let _ = c.keep() }
+        .Marquee { .. } => c.unpick()
+        _ => {}
+    }
+}
+
+pub fn Canvas.leave(mut c: Canvas) { if c.idle() { c.pointer = .None } }
+
+pub fn Canvas.pointer_kind(c: Canvas) -> Pointer {
+    match c.mode {
+        .Pan { .. } => return .Grabbing
+        .Drag { grip, .. } => { if grip is .Side { .. } { return side_pointer(grip, c.lifted) }; return .Grabbing }
+        _ => {}
+    }
+    if c.space { return .Grab }
+    let over = c.under_pointer().is_some()
+    if c.idle() && c.pointer.is_some() {
+        match c.grip(c.pointer_view) {
+            .Turn => return .Grab
+            .Side { handle: h } => return side_pointer(.Side { handle: h }, c.box())
+            .Body => return .Move
+            .None => {}
+        }
+    }
+    match c.tool {
+        .Hand => .Grab
+        .Pencil | .Brush | .Eraser => if over && c.idle() { .Nothing } else { .Arrow }
+        .Text => if over { .Text } else { .Arrow }
+        .Eyedropper | .Fill => .Cross
+        .Line | .Rect | .Ellipse => if over { .Cross } else { .Arrow }
+        .Select => .Arrow
+    }
+}
+
+priv fn side_pointer(g: Grip, box: Option<Transform>) -> Pointer {
+    let turned: f64 = if box is .Some(t) { degrees(t.angle) } else { 0.0 }
+    let d = g.angle() + turned
+    d = d - (d / 180.0).floor() * 180.0
+    if d < 22.5 || d >= 157.5 { .WestEast } else if d < 67.5 { .Rising } else if d < 112.5 { .NorthSouth } else { .Falling }
+}
+
+/// What the little label under the selection says while it is dragged.
+pub fn Canvas.label(c: Canvas) -> str {
+    let .Drag { grip, snapped, .. } = c.mode else { return "" }
+    let .Some(t) = c.lifted else { return "" }
+    match grip {
+        .Turn => { let d = round_up(degrees(t.angle)).to_i64(); "${if d > 0 { "+" } else { "" }}${d}°${if snapped { " · snapped 15°" } else { "" }}" }
+        .Side { .. } => "${tenths(t.w)} × ${tenths(t.h)} px"
+        _ => "${round_up(t.cx).to_i64()}, ${round_up(t.cy).to_i64()} px"
+    }
+}
+
+pub fn tenths(v: f64) -> str { let n = round_up(v * 10.0).to_u64(); if n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" } }
+
+// ---- Painting
+
+/// With Shift, a line keeps to eighths of a turn and a box is a square.
+pub fn square_up(tool: Tool, a: Pt, b: Pt) -> Pt {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    if tool == .Line {
+        let far = (dx * dx + dy * dy).sqrt()
+        let angle = round_up(dy.atan2(dx) / (PI / 4.0)) * (PI / 4.0)
+        return Pt { x: a.x + angle.cos() * far, y: a.y + angle.sin() * far }
+    }
+    let s = dx.abs().max(dy.abs())
+    Pt { x: a.x + if dx < 0.0 { 0.0 - s } else { s }, y: a.y + if dy < 0.0 { 0.0 - s } else { s } }
+}
+
+priv fn Canvas.reach(c: Canvas, a: Pt, b: Pt, r: f64) -> Area { area_around(a.x.min(b.x) - r - 1.0, a.y.min(b.y) - r - 1.0, a.x.max(b.x) + r + 1.0, a.y.max(b.y) + r + 1.0, c.doc.w, c.doc.h) }
+
+/// One bit of a stroke: painted, or rubbed out.
+priv fn Canvas.segment(mut c: Canvas, from: Pt, bend: Pt, to: Pt) {
+    let r = c.size.max(1.0) / 2.0
+    let a = c.reach(from, bend, r).join(c.reach(bend, to, r))
+    if a.is_empty() { return }
+    let m = Mask.new(a)
+    m.curve(from, bend, to, r)
+    let i = c.doc.at()
+    if c.tool == .Eraser && !c.doc.on_paper() { c.doc.layers[i].pix.erase(m) } else {
+        let ink = if c.tool == .Eraser { WHITE } else { pixel_of(c.inked) }
+        c.doc.layers[i].pix.tint(m, ink, a)
+    }
+    c.doc.touch(a)
+}
+
+/// The coverage of a line, a box or an ellipse, inside `within`. `k` is how many pixels of the mask make one of the picture.
+pub fn shape_mask(tool: Tool, a: Pt, b: Pt, size: f64, filled: bool, within: Area) -> Mask {
+    let r = size / 2.0
+    let f = frame_of(a, b)
+    let m = Mask.new(area_around(f.x - r - 1.0, f.y - r - 1.0, f.x + f.w + r + 1.0, f.y + f.h + r + 1.0, within.right(), within.bottom()).meet(within))
+    if m.area.is_empty() { return m }
+    match (tool, filled) {
+        (.Rect, true) => m.full_box(f)
+        (.Rect, false) => m.outline_box(f, r)
+        (.Ellipse, true) => m.full_ellipse(f)
+        (.Ellipse, false) => m.outline_ellipse(f, r)
+        _ => m.line(a, b, r)
+    }
+    m
+}
+
+priv fn Canvas.shape(mut c: Canvas, tool: Tool, a: Pt, b: Pt) {
+    let f = frame_of(a, b)
+    if tool == .Line { if (f.w * f.w + f.h * f.h).sqrt() < 0.75 { return } } else if f.w < 0.75 || f.h < 0.75 { return }
+    let m = shape_mask(tool, a, b, c.size.max(1.0), c.filled, c.doc.whole())
+    let i = c.doc.at()
+    c.doc.layers[i].pix.tint(m, pixel_of(c.inked), m.area)
+    c.doc.touch(m.area)
+}
+
+priv fn Canvas.pour(mut c: Canvas, p: Pt) {
+    let (x, y) = c.pixel(p)
+    let i = c.doc.at()
+    let a = c.doc.layers[i].pix.flood(x, y, pixel_of(c.inked), c.tolerance)
+    c.inked = c.color
+    if a.is_empty() { c.says.push(.Same); return }
+    c.doc.touch(a)
+    let _ = c.keep()
+}
+
+priv fn Canvas.pick_colour(mut c: Canvas, p: Pt, second: bool) {
+    let (x, y) = c.pixel(p)
+    c.inked = c.color
+    if c.lifted.is_some() {
+        let all = c.flatten()
+        let px = all.at(x, y)
+        c.says.push(if alpha_of(px) < 8 { .SeeThrough } else { .Picked { rgb: rgb_of(over(WHITE, px, 255)), second } })
+        return
+    }
+    c.says.push(if c.doc.colour_at(x, y) is .Some(rgb) { .Picked { rgb, second } } else { .SeeThrough })
+}
