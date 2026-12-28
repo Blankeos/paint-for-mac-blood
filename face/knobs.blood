@@ -1,0 +1,213 @@
+/// Everything that can be pressed around the picture, as data: the window draws it, loads its icons and hangs its hints from one list.
+namespace paint
+
+/// How a button looks.
+@derive(Copy, Eq, Show) pub enum Wear {
+    /// Nothing at rest.
+    Bare
+    /// A large one of the ribbon.
+    Big
+    /// With an edge.
+    Soft
+    /// One of a joined row, whose edge the row draws.
+    Joined
+    Danger
+    /// Part of the title, the menus or the line at the bottom.
+    Chrome
+}
+
+pub struct Knob {
+    key: str
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    icon: Option<Icon> = .None
+    side: f32 = 18.0
+    /// Where the icon goes, when it is not in the middle.
+    icon_x: Option<f32> = .None
+    label: str = ""
+    size: f32 = 12.0
+    face: u8 = REGULAR
+    /// Where the words start, when they are not in the middle.
+    pad: Option<f32> = .None
+    ink: Option<u32> = .None
+    wear: Wear = .Bare
+    on: bool = false
+    off: bool = false
+    /// How much of a button shows that cannot be pressed.
+    dim: f32 = 0.38
+    tip: str = ""
+    tap: Tap
+}
+
+/// What lies behind a knob, at rest and under the pointer, and its two inks.
+pub struct Coat { ground: u32, hot: u32, held: u32, ink: u32, hot_ink: u32, edge: Option<u32> = .None, clear: bool }
+
+pub fn Knob.coat(k: Knob, l: Look) -> Coat {
+    let under = if k.wear == .Chrome { l.chrome } else { l.panel }
+    let ink = k.ink ?? l.soft
+    if k.off { return Coat { ground: under, hot: under, held: under, ink, hot_ink: ink, edge: if k.wear == .Soft { .Some(l.soft_edge) } else { .None }, clear: true } }
+    if k.on {
+        let edge: Option<u32> = if k.wear == .Joined || k.key.starts_with("size") { .None } else { .Some(l.tint_edge) }
+        // The original forgets the tint of the large brush at night.
+        let ground = if k.key == "tool-brush" && l.dark { l.big } else { l.tint }
+        return Coat { ground, hot: ground, held: ground, ink: l.accent, hot_ink: l.accent, edge, clear: false }
+    }
+    match k.wear {
+        .Big => Coat { ground: l.big, hot: l.hover, held: l.hover, ink, hot_ink: l.ink, edge: .Some(l.soft_edge), clear: false }
+        .Soft => Coat { ground: l.panel, hot: l.hover, held: l.press, ink: k.ink ?? l.ink, hot_ink: k.ink ?? l.ink, edge: .Some(l.soft_edge), clear: false }
+        .Joined => Coat { ground: under, hot: l.hover, held: l.hover, ink, hot_ink: ink, clear: true }
+        .Danger => Coat { ground: under, hot: l.danger, held: l.danger, ink, hot_ink: l.on_danger, clear: true }
+        .Chrome => Coat { ground: under, hot: l.hover, held: l.press, ink, hot_ink: k.ink ?? l.ink, clear: true }
+        .Bare => Coat { ground: under, hot: l.hover, held: l.hover, ink, hot_ink: l.ink, clear: true }
+    }
+}
+
+pub fn Tool.icon(t: Tool) -> Icon {
+    match t { .Select | .Hand => .Hand, .Pencil => .Pencil, .Brush => .Brush, .Eraser => .Eraser, .Text => .Text, .Line => .Line, .Rect => .Rect, .Ellipse => .Ellipse, .Fill => .Fill, .Eyedropper => .Eyedropper }
+}
+
+pub fn Tool.about(t: Tool) -> str {
+    match t {
+        .Select => "Drag a box to select. Drag inside it to move the pixels."
+        .Hand => "Drag to pan the canvas. Space + drag pans from any tool."
+        .Pencil => "Draws a thin freehand line."
+        .Brush => "Round brush. Pick a size below or press [ and ]."
+        .Eraser => "Erases back to the canvas background."
+        .Text => "Click the canvas to type. Font, size and style are below."
+        .Line => "Drag to draw a straight line. Hold Shift to snap."
+        .Rect => "Drag to draw a rectangle. Hold Shift for a square."
+        .Ellipse => "Drag to draw an ellipse. Hold Shift for a circle."
+        .Fill => "Click to fill an area with Color 1; right-click fills with Color 2."
+        .Eyedropper => "Click a pixel to pick Color 1; right-click picks Color 2."
+    }
+}
+
+priv fn icon_knob(key: str, x: f32, y: f32, icon: Icon, act: Act, tip: str) -> Knob { Knob { key: key.clone(), x, y, w: 26.0, h: 26.0, icon: .Some(icon), tip: tip.clone(), tap: .Do(act) } }
+
+/// The width of words, given by whoever can measure them.
+pub fn App.knobs(a: App, wide: |str, f32, u8| -> f32) -> Vec<Knob> {
+    let out: Vec<Knob> = []
+    let l: view Look = a.look
+    let has = a.c.has_selection()
+    let it = if has { "selection" } else { "image" }
+    let w = a.w
+    // The title and the menus.
+    out.push(Knob { key: "shade", x: w - 38.0, y: 2.0, w: 28.0, h: 28.0, icon: .Some(if l.dark { .Sun } else { .Moon }), side: 17.0, wear: .Chrome, tip: "Switch to ${if l.dark { "light" } else { "dark" }} mode (Shift+D)", tap: .Do(.Shade) })
+    out.push(Knob { key: "menu-0", x: 8.0, y: 35.5, w: 37.95, h: 26.0, label: "File", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(0) })
+    out.push(Knob { key: "menu-1", x: 46.95, y: 35.5, w: 40.11, h: 26.0, label: "Edit", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(1) })
+    out.push(Knob { key: "menu-2", x: 88.06, y: 35.5, w: 45.31, h: 26.0, label: "View", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(2) })
+    out.push(Knob { key: "export", x: 152.38, y: 34.5, w: 28.0, h: 28.0, icon: .Some(.Download), wear: .Chrome, tip: "Export PNG (⌘S)", tap: .Do(.Export) })
+    out.push(Knob { key: "undo", x: 181.38, y: 34.5, w: 28.0, h: 28.0, icon: .Some(.Undo), wear: .Chrome, off: !a.c.doc.history.can_undo(), dim: 0.35, tip: "Undo (⌘Z)", tap: .Do(.Undo) })
+    out.push(Knob { key: "redo", x: 210.38, y: 34.5, w: 28.0, h: 28.0, icon: .Some(.Redo), wear: .Chrome, off: !a.c.doc.history.can_redo(), dim: 0.35, tip: "Redo (⌘Shift+Z)", tap: .Do(.Redo) })
+    // The ribbon.
+    out.push(Knob { key: "paste", x: 25.0, y: 84.5, w: 40.0, h: 40.0, icon: .Some(.Clipboard), side: 22.0, wear: .Big, tip: "Paste image", tap: .Do(.Paste) })
+    out.push(Knob { side: 16.0, ..icon_knob("copy", 68.0, 77.5, .Copy, .Copy, "Copy ${it}") })
+    out.push(Knob { side: 16.0, ..icon_knob("cut", 68.0, 105.5, .Cut, .Cut, "Cut selection") })
+    out.push(icon_knob("new", 111.0, 77.5, .New, .New, "New canvas"))
+    out.push(icon_knob("open", 139.0, 77.5, .Folder, .Open, "Open image"))
+    out.push(icon_knob("resize", 111.0, 105.5, .Resize, .Resize, "Resize canvas"))
+    out.push(icon_knob("clear", 139.0, 105.5, .Trash, .ClearLayer, "Clear active layer"))
+    let places: [(Tool, f32, f32); 9] = [(.Pencil, 182.0, 77.5), (.Fill, 210.0, 77.5), (.Text, 238.0, 77.5), (.Eraser, 182.0, 105.5), (.Eyedropper, 210.0, 105.5), (.Hand, 238.0, 105.5), (.Line, 336.0, 91.5), (.Rect, 364.0, 91.5), (.Ellipse, 392.0, 91.5)]
+    for (t, x, y) in places { let f = t.facts(); out.push(Knob { key: "tool-${std.text.ascii_lower_str(f.label)}", x, y, w: 26.0, h: 26.0, icon: .Some(t.icon()), on: a.c.tool == t, tip: "${f.label} (${f.key})", tap: .Pick(t) }) }
+    out.push(Knob { key: "tool-brush", x: 281.0, y: 83.5, w: 38.0, h: 42.0, icon: .Some(.Brush), side: 22.0, wear: .Big, on: a.c.tool == .Brush, tip: "Brush (B)", tap: .Pick(.Brush) })
+    out.push(icon_knob("left", 435.0, 77.5, .RotateCcw, .Left, "Rotate ${it} left (90°)"))
+    out.push(icon_knob("right", 463.0, 77.5, .RotateCw, .Right, "Rotate ${it} right (90°)"))
+    out.push(icon_knob("across", 491.0, 77.5, .FlipHorizontal, .Across, "Flip ${it} horizontally"))
+    out.push(icon_knob("down", 435.0, 105.5, .FlipVertical, .Down, "Flip ${it} vertically"))
+    out.push(Knob { off: !has, ..icon_knob("crop", 463.0, 105.5, .Crop, .Crop, if has { "Crop to selection (⌘⇧X)" } else { "Crop to selection — select an area first" }) })
+    out.push(Knob { on: a.c.lifted.is_some(), ..icon_knob("free", 491.0, 105.5, .Move, .Free, "Free transform selection or active layer (Shift+T) — drag handles to rotate/scale") })
+    out.push(Knob { key: "swap", x: 559.0, y: 112.5, w: 17.0, h: 17.0, icon: .Some(.Swap), side: 15.0, ink: .Some(l.dim), tip: "Swap Color 1 and Color 2 (X)", tap: .Do(.Swap) })
+    out.push(Knob { key: "layers", x: w - 65.0, y: 84.5, w: 40.0, h: 40.0, icon: .Some(.Layers), side: 22.0, wear: .Big, on: a.prefs.layers, tip: "Show or hide Layers", tap: .Do(.Layers) })
+    a.option_knobs(mut out, wide)
+    // The line at the bottom.
+    let y = a.h - 26.0
+    let r = w - 218.78
+    out.push(Knob { key: "zoom-out", x: r, y, w: 24.0, h: 24.0, icon: .Some(.ZoomOut), side: 15.0, wear: .Chrome, off: a.c.zoom <= 0.0501, dim: 0.35, tip: "Zoom out (⌘−)", tap: .Do(.ZoomOut) })
+    out.push(Knob { key: "zoom", x: r + 25.0, y, w: 42.0, h: 24.0, label: "${round_up(a.c.zoom * 100.0).to_u64()}%", size: 11.0, ink: .Some(l.ink), wear: .Chrome, tip: "Zoom to 100% (⌘1)", tap: .Do(.Actual) })
+    out.push(Knob { key: "zoom-in", x: r + 68.0, y, w: 24.0, h: 24.0, icon: .Some(.ZoomIn), side: 15.0, wear: .Chrome, off: a.c.zoom >= 31.99, dim: 0.35, tip: "Zoom in (⌘+)", tap: .Do(.ZoomIn) })
+    out.push(Knob { key: "fit", x: r + 93.0, y, w: 24.0, h: 24.0, icon: .Some(.Fit), side: 14.0, wear: .Chrome, tip: "Fit canvas to window (⌘0)", tap: .Do(.Fit) })
+    out.push(Knob { key: "keys", x: w - 87.78, y, w: 77.78, h: 24.0, icon: .Some(.Keyboard), side: 15.0, icon_x: .Some(6.0), label: "Shortcuts", size: 11.0, pad: .Some(26.0), ink: .Some(l.dim), wear: .Chrome, tip: "Keyboard shortcuts (?)", tap: .Do(.Keys) })
+    out
+}
+
+/// Where things start in the bar under the ribbon: after the name of the tool, and after its slider.
+pub struct Bar { head: f32, name: f32, label: f32, value: f32, slider: f32, after: f32 }
+
+pub fn App.bar(a: App, wide: |str, f32, u8| -> f32) -> Bar {
+    let f = a.c.tool.facts()
+    let name = wide(f.label, 11.5, HALF)
+    let head = name + wide(f.key, 10.0, HALF) + 24.0
+    let label = 17.0 + head + 10.0
+    let text = if a.c.tool == .Fill { "Tolerance" } else { "Size" }
+    let value = label + wide(text, 11.0, REGULAR) + 6.0
+    let number = if a.c.tool == .Fill { "${a.c.tolerance}" } else { "${a.size().to_u64()} px" }
+    let slider = value + wide(number, 11.0, REGULAR) + 10.0
+    Bar { head, name, label, value, slider, after: slider + 126.0 }
+}
+
+pub const QUICK: [f64; 8] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 96.0]
+
+priv fn App.option_knobs(a: App, mut out: Vec<Knob>, wide: |str, f32, u8| -> f32) {
+    let l: view Look = a.look
+    let b = a.bar(wide)
+    let f = a.c.tool.facts()
+    let x = b.after
+    if a.c.tool.has_size() {
+        for q in QUICK {
+            if q < f.least || q > f.most { continue }
+            let on = a.size() == q
+            out.push(Knob { key: "size-${q.to_u64()}", x, y: 167.0, w: 24.0, h: 22.0, label: "${q.to_u64()}", size: 10.5, on, tip: "${q.to_u64()} px", tap: .Size(q) })
+            x += 26.0
+        }
+        x += 8.0
+    }
+    if a.c.tool is .Rect | .Ellipse {
+        out.push(Knob { key: "outline", x: x + 1.0, y: 167.0, w: 65.94, h: 22.0, label: "Outline", size: 10.5, pad: .Some(24.0), wear: .Joined, on: !a.c.filled, tap: .Filled(false) })
+        out.push(Knob { key: "filled", x: x + 67.94, y: 167.0, w: 56.44, h: 22.0, label: "Filled", size: 10.5, pad: .Some(24.0), wear: .Joined, on: a.c.filled, tap: .Filled(true) })
+    }
+    if a.c.tool == .Text {
+        let s: view TextStyle = a.letters
+        out.push(Knob { key: "sans", x: x + 1.0, y: 167.0, w: 38.48, h: 22.0, label: "Sans", size: 10.5, face: ui.FACE_REGULAR, wear: .Joined, on: s.face == .Sans, tap: .Letters(.Sans) })
+        out.push(Knob { key: "serif", x: x + 40.48, y: 167.0, w: 35.38, h: 22.0, label: "Serif", size: 10.5, face: SERIF, wear: .Joined, on: s.face == .Serif, tap: .Letters(.Serif) })
+        out.push(Knob { key: "mono", x: x + 76.86, y: 167.0, w: 39.97, h: 22.0, label: "Mono", size: 10.5, face: MONO, wear: .Joined, on: s.face == .Mono, tap: .Letters(.Mono) })
+        out.push(Knob { key: "bold", x: x + 126.83, y: 167.0, w: 48.61, h: 22.0, label: "Bold", size: 10.5, pad: .Some(19.7), wear: .Joined, on: s.bold, tap: .Bold })
+        out.push(Knob { key: "italic", x: x + 176.44, y: 167.0, w: 47.5, h: 22.0, label: "Italic", size: 10.5, pad: .Some(17.86), wear: .Joined, on: s.italic, tap: .Italic })
+    }
+    if a.c.tool == .Select {
+        let has = a.c.has_selection()
+        let x = b.label
+        out.push(Knob { key: "all", x, y: 166.5, w: 72.03, h: 23.0, label: "Select all", size: 10.5, wear: .Soft, tap: .Do(.SelectAll) })
+        out.push(Knob { key: "clear-area", x: x + 76.03, y: 166.5, w: 72.03, h: 23.0, label: "Clear area", size: 10.5, wear: .Soft, off: !has, ink: .Some(l.ink), dim: 0.45, tap: .Do(.ClearPicked) })
+        let more: [(str, Icon, Act, str); 6] = [
+            ("turn-left", .RotateCcw, .Left, "Rotate left 90° (selection or image)"), ("turn-right", .RotateCw, .Right, "Rotate right 90° (selection or image)")
+            ("flip-across", .FlipHorizontal, .Across, "Flip horizontally (selection or image)"), ("flip-down", .FlipVertical, .Down, "Flip vertically (selection or image)")
+            ("crop-to", .Crop, .Crop, "Crop to selection (⌘⇧X)"), ("transform", .Move, .Free, "Free transform active layer (Shift+T) — drag handles to rotate/scale")
+        ]
+        let at = x + 158.06
+        for (key, icon, act, tip) in more {
+            out.push(Knob { key: key.clone(), x: at, y: 166.5, w: 17.0, h: 23.0, icon: .Some(icon), side: 15.0, wear: .Soft, off: act == .Crop && !has, ink: .Some(l.ink), dim: 0.45, tip: tip.clone(), tap: .Do(act) })
+            at += 21.0
+        }
+    }
+}
+
+/// Those of the list of layers.
+pub fn App.layer_knobs(a: App) -> Vec<Knob> {
+    let out: Vec<Knob> = []
+    let x = a.w - SIDE
+    let (i, n) = (a.c.doc.at(), a.c.doc.layers.len())
+    out.push(Knob { key: "layers-close", x: x + 204.0, y: 209.5, w: 24.0, h: 24.0, icon: .Some(.Close), side: 14.0, tip: "Close layers panel", tap: .Do(.Layers) })
+    let y = a.h - 62.0
+    let all: [(str, Icon, Act, str, bool); 6] = [
+        ("layer-add", .Plus, .AddLayer, "Add layer", false), ("layer-copy", .Copy, .CopyLayer, "Duplicate layer", false), ("layer-merge", .Merge, .MergeLayer, "Merge down", i == 0)
+        ("layer-up", .ArrowUp, .LayerUp, "Move layer up", i + 1 >= n), ("layer-down", .ArrowDown, .LayerDown, "Move layer down", i == 0), ("layer-drop", .Trash, .DropLayer, "Delete layer", n < 2)
+    ]
+    let at = x + 9.0
+    for (key, icon, act, tip, off) in all {
+        out.push(Knob { key: key.clone(), x: at, y, w: 28.0, h: 28.0, icon: .Some(icon), side: 17.0, wear: if act == .DropLayer { .Danger } else { .Bare }, off, dim: 0.35, tip: tip.clone(), tap: .Do(act) })
+        at += 30.0
+    }
+    out
+}
