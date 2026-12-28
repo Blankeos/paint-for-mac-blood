@@ -1,6 +1,7 @@
 // The parts of the Mac that `ui` has no door for: menus, file panels, dropped files, pictures from files and
 // on the clipboard, the system's colours, letters on the canvas, pointers and hints. Everything runs on the
 // main thread, except opening a picture (`paint_open`, `paint_pixels`), which works in a slot of its own.
+#include <sys/resource.h>
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
@@ -444,6 +445,13 @@ void paint_hand(uint64_t what, double x, double y) {
     NSEventType t = what == 0 ? NSEventTypeMouseMoved : what == 1 ? NSEventTypeLeftMouseDown : what == 2 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp;
     NSPoint p = NSMakePoint(x, NSHeight(w.contentView.frame) - y);
     [NSApp postEvent:[NSEvent mouseEventWithType:t location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+}
+
+// How long the processor worked for this app so far, on all of its threads, in nanoseconds.
+uint64_t paint_worked(void) {
+    struct rusage u;
+    getrusage(RUSAGE_SELF, &u);
+    return ((uint64_t)u.ru_utime.tv_sec + (uint64_t)u.ru_stime.tv_sec) * 1000000000 + ((uint64_t)u.ru_utime.tv_usec + (uint64_t)u.ru_stime.tv_usec) * 1000;
 }
 
 // A key as if it was pressed on the keyboard, for tests in a real window: `ch` as it is without shift, `held` with 1 for shift, 2 for control, 4 for option and 8 for command.

@@ -26,6 +26,7 @@ pub extern service Shell {
     fn hints_clear() = "paint_hints_clear"
     fn hint(x: f64, y: f64, w: f64, h: f64, text: [u8]) = "paint_hint"
     fn pointer(kind: u64) = "paint_pointer"
+    fn worked() -> u64 = "paint_worked"
     fn press(ch: u64, code: u64, held: u64) = "paint_press"
     fn hand(what: u64, x: f64, y: f64) = "paint_hand"
 }
