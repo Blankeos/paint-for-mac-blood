@@ -369,8 +369,14 @@ static NSMenu *menu(NSMenu *bar, NSString *title) {
 void paint_setup(double wide, double tall) {
     NSWindow *w = window();
     if (!NSApp || !w) return;
-    [w setContentSize:NSMakeSize(wide, tall)];
-    [w center];
+    // An ordinary title bar above the app's own, with the name of the picture in it.
+    w.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+    w.titlebarAppearsTransparent = NO;
+    w.titleVisibility = NSWindowTitleVisible;
+    const NSRect all = w.screen.frame;
+    [w setFrame:NSMakeRect(round(NSMidX(all) - wide / 2), round(NSMidY(all) - tall / 2), wide, tall) display:NO];
+    const CGFloat bar_tall = NSHeight(w.frame) - NSHeight(w.contentLayoutRect);
+    w.contentMinSize = NSMakeSize(960, 640 - bar_tall);
     NSView *view = w.contentView;
     Class cls = object_getClass(view);
     class_addMethod(cls, @selector(draggingEntered:), (IMP)drop_on, "Q@:@");
