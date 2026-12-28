@@ -4,13 +4,13 @@ namespace paint
 /// One icon as it was asked for, turned by whole degrees.
 @derive(Copy, Eq, Show) pub struct Mark { icon: Icon, side: f32, ink: u32, under: u32, turn: u16 = 0 }
 
-pub struct Inked { mark: Mark, image: ui.ImageId }
+@derive(Copy) pub struct Inked { mark: Mark, image: ui.ImageId }
 
 /// The small view of a layer.
-pub struct Thumb { layer: u64, rev: u64, w: u64, h: u64, image: ui.ImageId }
+@derive(Copy) pub struct Thumb { layer: u64, rev: u64, w: u64, h: u64, image: ui.ImageId }
 
 /// One square of the picture on the screen: an image, or one colour.
-pub struct Tile { image: ui.ImageId, flat: Option<u32> = .None, w: u64 = 0, h: u64 = 0, old: bool = true }
+@derive(Copy) pub struct Tile { image: ui.ImageId, flat: Option<u32> = .None, w: u64 = 0, h: u64 = 0, old: bool = true }
 
 /// The part of the picture that shows, at the size it was drawn for.
 pub struct Board { k: f64 = 0.0, wide: u64 = 0, tall: u64 = 0, tiles: Map<(u64, u64), Tile> = Map.new(), last: Overlay = Overlay {}, white: bool = true }

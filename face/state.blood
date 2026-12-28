@@ -366,7 +366,7 @@ priv fn App.tap(mut a: App, t: Tap) {
     if !(t is .MenuOver(_) | .Named { .. }) { a.rows = t is .Layer(_) | .Eye(_) }
     match t {
         .Do(x) => a.act(x)
-        .Pick(t) => { a.c.take_tool(t); a.options() }
+        .Pick(tool) => { a.c.take_tool(tool); a.options() }
         .Size(v) => a.resize_tool(v)
         .Tolerance(v) => a.c.tolerance = v
         .Filled(on) => a.c.filled = on

@@ -76,7 +76,7 @@ pub fn App.sheet_marks(a: App) -> Vec<Mark> {
 // ---- Size
 
 /// How tall the notes under the fields end up, from the top of the dialog.
-priv struct Rows { note: f32, warn: f32, buttons: f32, tall: f32 }
+@derive(Copy) priv struct Rows { note: f32, warn: f32, buttons: f32, tall: f32 }
 
 priv fn draw_form(mut v: ui.View<Msg>, a: App, new: bool) {
     let l: view Look = a.look

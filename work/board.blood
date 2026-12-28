@@ -1,7 +1,7 @@
 /// Keeps the images on the screen in step: the picture in tiles, small views of the layers, and icons.
 namespace paint
 
-priv struct Spot { col: u64, row: u64 }
+@derive(Copy) priv struct Spot { col: u64, row: u64 }
 
 /// This tile has to be drawn again.
 priv fn Board.spoil(mut b: Board, at: (u64, u64)) { if move b.tiles.remove(at) is .Some(t) { t.old = true; b.tiles.insert(at, t) } }
