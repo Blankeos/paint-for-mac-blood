@@ -1,0 +1,83 @@
+namespace paint
+
+priv fn mark(mut d: Doc, x: u64, y: u64, c: u32) { let i = d.at(); d.layers[i].pix.put(x, y, c); d.touch(Area { x, y, w: 1, h: 1 }) }
+
+test "a new document is clean, and a mark makes it dirty" {
+    let d = Doc.new(100, 80, true, "Untitled")
+    assert !d.dirty() && d.layers.len() == 1 && d.on_paper() && !d.history.can_undo()
+    mark(mut d, 3, 3, 0xff000000)
+    assert d.keep() && d.dirty()
+    assert d.go(true) && !d.dirty() && d.layers[0].pix.at(3, 3) == WHITE && !d.go(true)
+    assert d.go(false) && d.layers[0].pix.at(3, 3) == 0xff000000
+}
+
+test "layers get names that are free" {
+    let d = Doc.new(20, 20, true, "x")
+    d.add_layer()
+    d.add_layer()
+    assert d.layers.len() == 3 && d.layers[1].name == "Layer 1" && d.layers[2].name == "Layer 2" && d.active == d.layers[2].id
+    d.copy_layer()
+    d.copy_layer()
+    assert d.layers[3].name == "Layer 2 copy" && d.layers[4].name == "Layer 2 copy copy"
+    assert d.rename(d.layers[0].id, "  Paper ") && d.layers[0].name == "Paper" && !d.rename(d.layers[0].id, " ") && !d.rename(d.layers[0].id, "Paper")
+}
+
+test "layers move, hide, fade and go" {
+    let d = Doc.new(20, 20, true, "x")
+    d.add_layer()
+    let top = d.active
+    mark(mut d, 5, 5, rgba(255, 0, 0, 255))
+    let _ = d.keep()
+    assert d.flatten().at(5, 5) == rgba(255, 0, 0, 255)
+    d.fade(top, 0.5, false)
+    assert d.flatten().at(5, 5) == rgba(255, 127, 127, 255)
+    assert d.show(top, false) && d.flatten().at(5, 5) == WHITE && d.lone() == .Some(0)
+    assert d.go(true) && d.go(true) && d.flatten().at(5, 5) == rgba(255, 0, 0, 255)
+    assert !d.move_layer(top, true) && d.move_layer(top, false) && d.layers[0].id == top
+    assert d.drop_layer() && d.layers.len() == 1 && !d.drop_layer()
+}
+
+test "merging keeps what was seen" {
+    let d = Doc.new(20, 20, true, "x")
+    d.add_layer()
+    mark(mut d, 5, 5, rgba(0, 0, 255, 255))
+    let _ = d.keep()
+    d.fade(d.active, 0.4, false)
+    let before = d.flatten()
+    assert d.merge_down() && d.layers.len() == 1 && rows_equal(d.flatten().px, before.px) && !d.merge_down()
+    assert d.go(true) && d.layers.len() == 2 && rows_equal(d.flatten().px, before.px)
+}
+
+test "turning, cropping and resizing take all layers along, and come undone" {
+    let d = Doc.new(40, 20, true, "x")
+    d.add_layer()
+    mark(mut d, 39, 0, 0xff00ff00)
+    let _ = d.keep()
+    d.turn(true)
+    assert d.w == 20 && d.h == 40 && d.layers[1].pix.at(19, 39) == 0xff00ff00
+    d.crop(Area { x: 10, y: 30, w: 10, h: 10 })
+    assert d.w == 10 && d.layers[1].pix.at(9, 9) == 0xff00ff00
+    d.resize(20, 20, 1, 0)
+    assert d.layers[1].pix.at(14, 9) == 0xff00ff00 && d.layers[0].pix.at(0, 19) == WHITE && d.layers[1].pix.at(0, 0) == CLEAR
+    assert d.go(true) && d.go(true) && d.go(true) && d.w == 40 && d.layers[1].pix.at(39, 0) == 0xff00ff00
+}
+
+test "a cleared layer" {
+    let d = Doc.new(20, 20, true, "x")
+    assert !d.wipe()
+    mark(mut d, 1, 1, 5)
+    let _ = d.keep()
+    assert d.wipe() && d.layers[0].pix.is_only(WHITE)
+    d.add_layer()
+    assert !d.wipe()
+    mark(mut d, 1, 1, 0xff123456)
+    let _ = d.keep()
+    assert d.wipe() && d.layers[1].pix.is_only(CLEAR)
+}
+
+test "see-through documents" {
+    let d = Doc.new(16, 16, false, "x")
+    assert d.colour_at(0, 0) is .None
+    mark(mut d, 0, 0, rgba(0, 0, 0, 128))
+    assert d.colour_at(0, 0) == .Some(0x7f7f7f) && alpha_of(d.flatten().at(0, 0)) == 128
+}

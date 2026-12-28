@@ -1,0 +1,261 @@
+/// The picture that is open: its layers, its size, and every change that can be undone.
+namespace paint
+
+pub struct Doc {
+    w: u64
+    h: u64
+    /// White paper, or nothing behind the layers.
+    white: bool
+    name: str
+    layers: Vec<Layer>
+    active: u64
+    history: History
+    /// The step on screen, and the one the picture was opened with.
+    step: u64 = 0
+    clean: u64 = 0
+    next_step: u64 = 0
+    next_layer: u64 = 1
+    next_number: u64 = 1
+    /// What looks different since the screen last asked.
+    damage: Area = Area {}
+    /// All layers in one, only kept while more than one of them shows.
+    flat: Pix = Pix { w: 0, h: 0, px: [] }
+    flat_old: Area = Area {}
+}
+
+pub fn Doc.new(w: u64, h: u64, white: bool, name: str) -> Doc { Doc.of(Pix.new(w, h, if white { WHITE } else { CLEAR }), white, name) }
+
+/// A document with one layer.
+pub fn Doc.of(move pix: Pix, white: bool, name: str) -> Doc {
+    let d = Doc { w: pix.w, h: pix.h, white, name: name.clone(), layers: [Layer { id: 1, name: "Background", pix }], active: 1, history: History.new(), next_layer: 2 }
+    let _ = d.keep()
+    d.clean = d.step
+    d.damage = d.whole()
+    d
+}
+
+pub fn Doc.whole(d: Doc) -> Area { Area { x: 0, y: 0, w: d.w, h: d.h } }
+pub fn Doc.dirty(d: Doc) -> bool { d.step != d.clean }
+
+pub fn Doc.find(d: Doc, id: u64) -> Option<u64> { for i in 0..d.layers.len() { if d.layers[i].id == id { return .Some(i) } }; .None }
+pub fn Doc.at(d: Doc) -> u64 { d.find(d.active) ?? (d.layers.len() - 1) }
+
+/// The bottom layer of a white document is the paper: rubbing it out leaves white.
+pub fn Doc.on_paper(d: Doc) -> bool { d.white && d.at() == 0 }
+pub fn Doc.under(d: Doc) -> u32 { if d.on_paper() { WHITE } else { CLEAR } }
+
+/// Something changed in `a` of the active layer.
+pub fn Doc.touch(mut d: Doc, a: Area) {
+    let i = d.at()
+    d.layers[i].touched = d.layers[i].touched.join(a)
+    d.spoil(a)
+}
+
+/// Something looks different in `a`, though no pixels of a layer changed.
+pub fn Doc.spoil(mut d: Doc, a: Area) { d.damage = d.damage.join(a); d.flat_old = d.flat_old.join(a) }
+
+priv fn Doc.touch_all(mut d: Doc) { let a = d.whole(); for l in mut d.layers { l.touched = a }; d.spoil(a) }
+
+/// Makes a step of what changed. No when nothing did.
+pub fn Doc.keep(mut d: Doc) -> bool {
+    let id = d.next_step
+    for l in mut d.layers { if !l.touched.is_empty() { l.rev += 1 } }
+    if !d.history.keep(id, d.w, d.h, d.white, d.active, mut d.layers) { return false }
+    d.next_step += 1
+    d.step = id
+    true
+}
+
+/// Goes to the step before or after. No when there is none.
+pub fn Doc.go(mut d: Doc, back: bool) -> bool {
+    if back && !d.history.can_undo() || !back && !d.history.can_redo() { return false }
+    let (layers, changed) = d.history.go(back, move std.mem.take(mut d.layers))
+    d.layers = layers
+    let s: view Step = d.history.steps[d.history.at]
+    d.w = s.w
+    d.h = s.h
+    d.white = s.white
+    d.active = s.active
+    d.step = s.id
+    if d.find(d.active) is .None { d.active = d.layers[d.layers.len() - 1].id }
+    d.spoil(changed)
+    true
+}
+
+// ---- Layers
+
+priv fn Doc.has_name(d: Doc, name: str) -> bool { let low = std.text.ascii_lower_str(name); d.layers.any { l => std.text.ascii_lower_str(l.name) == low } }
+
+pub fn Doc.add_layer(mut d: Doc) {
+    let n = std.num.max<u64>(d.next_number, 1)
+    while d.has_name("Layer ${n}") { n += 1 }
+    d.next_number = n + 1
+    let l = Layer { id: d.next_layer, name: "Layer ${n}", pix: Pix.new(d.w, d.h, CLEAR) }
+    d.put_layer(move l, d.at() + 1)
+}
+
+priv fn Doc.put_layer(mut d: Doc, move l: Layer, at: u64) {
+    d.active = l.id
+    d.next_layer = l.id + 1
+    d.layers.insert(at, move l) ?? ()
+    d.spoil(d.whole())
+    let _ = d.keep()
+}
+
+pub fn Doc.copy_layer(mut d: Doc) {
+    let i = d.at()
+    let base = "${d.layers[i].name} copy"
+    let name = base.clone()
+    let n: u64 = 2
+    while d.has_name(name) { name = "${base} ${n}"; n += 1 }
+    let from: view Layer = d.layers[i]
+    let l = Layer { id: d.next_layer, name, visible: from.visible, opacity: from.opacity, pix: from.pix.clone() }
+    d.put_layer(move l, i + 1)
+}
+
+pub fn Doc.drop_layer(mut d: Doc) -> bool {
+    if d.layers.len() < 2 { return false }
+    let i = d.at()
+    let _ = try d.layers.remove(i)
+    d.active = d.layers[std.num.min<u64>(i, d.layers.len() - 1)].id
+    d.spoil(d.whole())
+    d.keep()
+}
+
+pub fn Doc.rename(mut d: Doc, id: u64, name: str) -> bool {
+    let .Some(i) = d.find(id) else { return false }
+    let t = name.trim().clone()
+    let end: u64 = 0
+    for _ in 0..48u64 { if end < t.len() { end = after(t, end) } }
+    let next = t[0..end].clone()
+    if next.len() == 0 || next == d.layers[i].name { return false }
+    d.layers[i].name = next
+    d.keep()
+}
+
+pub fn Doc.show(mut d: Doc, id: u64, on: bool) -> bool {
+    let .Some(i) = d.find(id) else { return false }
+    if d.layers[i].visible == on { return false }
+    d.layers[i].visible = on
+    d.spoil(d.whole())
+    d.keep()
+}
+
+/// `live` while the slider still moves: that makes no step of its own.
+pub fn Doc.fade(mut d: Doc, id: u64, opacity: f64, live: bool) {
+    let .Some(i) = d.find(id) else { return }
+    let next = clamp_to(opacity, 0.0, 1.0)
+    if d.layers[i].opacity != next { d.layers[i].opacity = next; d.spoil(d.whole()) }
+    if !live { let _ = d.keep() }
+}
+
+pub fn Doc.move_layer(mut d: Doc, id: u64, up: bool) -> bool {
+    let .Some(i) = d.find(id) else { return false }
+    if up && i + 1 >= d.layers.len() || !up && i == 0 { return false }
+    d.layers.swap(i, if up { i + 1 } else { i - 1 })
+    d.spoil(d.whole())
+    d.keep()
+}
+
+pub fn Doc.merge_down(mut d: Doc) -> bool {
+    let i = d.at()
+    if i == 0 { return false }
+    if move (try d.layers.remove(i)).ok() is .Some(upper) {
+        let a = d.whole()
+        d.layers[i - 1].pix.lay(upper.pix, strength_of(upper.opacity), a)
+        d.active = d.layers[i - 1].id
+        d.touch(a)
+    }
+    d.keep()
+}
+
+pub fn strength_of(opacity: f64) -> u32 { round_up(clamp_to(opacity, 0.0, 1.0) * 255.0).to_u32() }
+
+// ---- All of them at once
+
+/// Replaces every layer by what `f` makes of it. All must come out at one size.
+priv fn Doc.each(mut d: Doc, f: Pix -> Pix) {
+    for i in 0..d.layers.len() { let next = f(d.layers[i].pix); d.layers[i].pix = move next }
+    d.w = d.layers[0].pix.w
+    d.h = d.layers[0].pix.h
+    d.flat = Pix.empty()
+    d.touch_all()
+}
+
+pub fn Doc.flip(mut d: Doc, axis: Axis) { d.each { p => p.flip(axis) }; let _ = d.keep() }
+pub fn Doc.turn(mut d: Doc, clockwise: bool) { d.each { p => p.turn(clockwise) }; let _ = d.keep() }
+pub fn Doc.crop(mut d: Doc, a: Area) { d.each { p => p.cut(a) }; let _ = d.keep() }
+
+/// Another size of canvas. `ax` and `ay` say which side the picture stays at: 0, 1 or 2.
+pub fn Doc.resize(mut d: Doc, w: u64, h: u64, ax: u64, ay: u64) {
+    let (x, y) = (landing(d.w, w, ax), landing(d.h, h, ay))
+    let paper = d.white
+    let n: u64 = 0
+    for l in mut d.layers {
+        let next = Pix.new(w, h, if paper && n == 0 { WHITE } else { CLEAR })
+        // The paper goes under what was cut out of it, as if it had always been there.
+        next.paste(l.pix, x, y)
+        l.pix = move next
+        n += 1
+    }
+    d.w = w
+    d.h = h
+    d.flat = Pix.empty()
+    d.touch_all()
+    let _ = d.keep()
+}
+
+/// Whether there was anything to clear.
+pub fn Doc.wipe(mut d: Doc) -> bool {
+    let i = d.at()
+    let c = d.under()
+    if d.layers[i].pix.is_only(c) { return false }
+    let a = d.whole()
+    d.layers[i].pix.fill(a, c)
+    d.touch(a)
+    d.keep()
+}
+
+// ---- What it looks like
+
+/// The one layer that shows, when what it holds is exactly what is seen.
+pub fn Doc.lone(d: Doc) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..d.layers.len() {
+        if !d.layers[i].visible || strength_of(d.layers[i].opacity) == 0 { continue }
+        if found is .Some(_) || strength_of(d.layers[i].opacity) != 255 { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+/// Brings `flat` up to date where something changed.
+pub fn Doc.refresh(mut d: Doc) {
+    if d.lone() is .Some(_) { if d.flat.w > 0 { d.flat = Pix.empty() }; d.flat_old = Area {}; return }
+    if d.flat.w != d.w || d.flat.h != d.h { d.flat = Pix.new(d.w, d.h, CLEAR); d.flat_old = d.whole() }
+    let a = d.flat_old
+    d.flat_old = Area {}
+    if a.is_empty() { return }
+    d.flat.fill(a, CLEAR)
+    for l in d.layers { if l.visible { let k = strength_of(l.opacity); if k > 0 { d.flat.lay(l.pix, k, a) } } }
+}
+
+/// The layers in one. Only right after `refresh`.
+pub fn Doc.seen(d: Doc) -> view Pix { if d.lone() is .Some(i) { d.layers[i].pix } else { d.flat } }
+
+/// A copy of everything in one picture, over white when the paper is white.
+pub fn Doc.flatten(mut d: Doc) -> Pix {
+    d.refresh()
+    if !d.white || d.seen().is_solid() { return d.seen().to_owned() }
+    let out = Pix.new(d.w, d.h, WHITE)
+    out.lay(d.seen(), 255, d.whole())
+    out
+}
+
+/// The colour at a pixel, over white. Nothing where there is hardly any.
+pub fn Doc.colour_at(mut d: Doc, x: u64, y: u64) -> Option<u32> {
+    d.refresh()
+    let c = d.seen().at(x, y)
+    if !d.white && alpha_of(c) < 8 { return .None }
+    .Some(rgb_of(over(WHITE, c, 255)))
+}
