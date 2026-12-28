@@ -162,7 +162,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
     let ahead: u64 = 0
     loop {
         let blinks = a.c.draft.is_some() && !a.calm
-        let wait: u64 = if first || again || play.busy(start) { 0 } else if scene.wants_frame() { 50 } else if a.png_asked { 12 } else if blinks { 120 } else { 250 }
+        let wait: u64 = if play.rests(a.now) { 2 } else if first || again || play.busy(start) { 0 } else if scene.wants_frame() { 50 } else if a.png_asked { 12 } else if blinks { 120 } else { 250 }
         let n = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
             sh.poll_window(wait, mut into, mut scene, text)

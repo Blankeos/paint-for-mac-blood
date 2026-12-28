@@ -13,9 +13,13 @@ pub struct Play {
     times: Vec<u64> = []
     name: str = ""
     count: bool = false
+    worked: u64 = 0
 }
 
 pub fn Play.new() -> Play { Play { cue: 0, at: (0.0, 0.0), by: (0.0, 0.0) } }
+/// Between two pictures of a long drag there is nothing to do.
+pub fn Play.rests(p: Play, now: u64) -> bool { p.glide > 0 && now < p.pause }
+
 pub fn Play.busy(p: Play, s: Start) -> bool { p.cue < s.script.len() || p.glide > 0 || p.shot.len() > 0 }
 
 /// The end of a script is somebody quitting, unless the window is a real one.
@@ -29,6 +33,10 @@ priv fn point(text: str) -> (f32, f32) { let (a, b) = halves(text, ","); (number
 pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene: ui.Scene<Msg>, now: u64, mut ahead: u64) -> bool needs { ui.WindowHost, Shell, std.sys.Stdio, std.sys.Clock } {
     if p.shot.len() > 0 { return false }
     if p.glide > 0 {
+        // Two pictures of a 60 Hz screen between one and the next, so that none waits for the graphics chip to finish the one before.
+        if now < p.pause { return false }
+        p.pause = now + 33_333_333
+        if p.times.len() == 0 { p.worked = Shell.worked() }
         p.glide -= 1
         p.count = true
         p.at = (p.at.0 + p.by.0, p.at.1 + p.by.1)
@@ -36,6 +44,11 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
         match p.how {
             "wheel" => scene.input(mut a, .Wheel { x, y, dy: p.by.1, dx: p.by.0, precise: true })
             "zoom" => { let k = if p.glide % 60 < 30 { 1.03 } else { 1.0 / 1.03 }; a.c.zoom_at(a.c.zoom * k, x.to_f64(), y.to_f64() - HEAD.to_f64()) }
+            "undo" => if p.glide % 2 == 1 { a.act(.Undo) } else { a.act(.Redo) }
+            "rotate" => a.act(.Right)
+            "flip" => a.act(.Across)
+            "fill" => { let v = a.c.to_view(Pt { x: 3.0, y: 3.0 }); a.c.color = if p.glide % 2 == 0 { 0x3366ff } else { 0xffcc33 }; a.c.down(v, .Left, Held {}, 1); a.c.up(v, Held {}) }
+            "png" => { let _ = png_of(a.c.flatten()) }
             _ => {
                 // Round and round, so that a long stroke stays on the paper.
                 let t = p.times.len().to_f64() * 0.11
@@ -50,7 +63,7 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
         let all: u64 = 0
         for t in p.times { all += t }
         let n = p.times.len()
-        std.sys.Stdio.write_out("${p.name} n=${n} mean=${all / n / 1000} median=${p.times[n / 2] / 1000} p95=${p.times[n * 95 / 100] / 1000} worst=${p.times[n - 1] / 1000}\n") ?? ()
+        std.sys.Stdio.write_out("${p.name} n=${n} mean=${all / n / 1000} median=${p.times[n / 2] / 1000} p95=${p.times[n * 95 / 100] / 1000} worst=${p.times[n - 1] / 1000} cpu=${(Shell.worked() - p.worked) / n / 1000}\n") ?? ()
         p.times = []
     }
     if now < p.pause || p.cue >= s.script.len() { return false }
@@ -101,13 +114,13 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
         // The clock jumps ahead, for things that go away by themselves.
         "later" => ahead += number_of(c.with).to_u64() * 1_000_000
         "shot" => p.shot = c.with.clone()
-        // `glide name wheel 200 600,500 3,4`: so many pictures, each timed.
+        // `glide name wheel 200 600,500 3,4`: does something so many times, a picture after each, and says how long they took in microseconds.
+        // It counts from the event until the last command for the screen is handed over.
         "glide" => {
             let parts: Vec<str> = []
             for x in c.with.split(" ") { parts.push("${x}") }
             if parts.len() == 5 { p.name = parts[0].clone(); p.how = parts[1].clone(); p.glide = number_of(parts[2]).to_u64(); p.at = point(parts[3]); p.by = point(parts[4]) }
         }
-        "time" => p.bench(mut a, c.with)
         "say" => std.sys.Stdio.write_out("${a.report()}\n") ?? ()
         _ => std.sys.Stdio.write_out("unknown step ${c.what}\n") ?? ()
     }
@@ -138,28 +151,6 @@ priv fn hold(mut sh: ui.Window, mut a: App, mut scene: ui.Scene<Msg>, at: str, m
     let _ = sh.route_event(e, mut scene, mut a)
     e.kind = ui.engine.EV_UP
     let _ = sh.route_event(e, mut scene, mut a)
-}
-
-/// Runs one thing the app does several times, and says how long each took in microseconds.
-priv fn Play.bench(mut p: Play, mut a: App, what: str) needs { std.sys.Stdio, std.sys.Clock } {
-    let (name, times) = halves(what, " ")
-    let took: Vec<u64> = []
-    for i in 0..std.num.max<u64>(number_of(times).to_u64(), 1) {
-        let t = std.sys.Clock.now()
-        match name {
-            "undo" => if i % 2 == 0 { a.c.undo() } else { a.c.redo() }
-            "rotate" => { let _ = a.c.turn(true) }
-            "flip" => { let _ = a.c.flip(.Horizontal) }
-            "png" => { let _ = png_of(a.c.flatten()) }
-            "fill" => { let v = a.c.to_view(Pt { x: 3.0, y: 3.0 }); a.c.color = if i % 2 == 0 { 0x3366ff } else { 0xffcc33 }; a.c.down(v, .Left, Held {}, 1); a.c.up(v, Held {}) }
-            _ => {}
-        }
-        // The layers are put together again before a picture is drawn, so that belongs to it.
-        a.c.doc.refresh()
-        took.push(std.sys.Clock.now() - t)
-    }
-    took.sort()
-    std.sys.Stdio.write_out("${name} n=${took.len()} median=${took[took.len() / 2] / 1000} least=${took[0] / 1000} worst=${took[took.len() - 1] / 1000}\n") ?? ()
 }
 
 /// What a test may want to know.
