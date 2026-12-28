@@ -1,0 +1,89 @@
+/// Sizes of pictures: what is allowed, what fits, and how they are written.
+namespace paint
+
+pub const SIDE_LEAST: u64 = 16
+pub const SIDE_MOST: u64 = 3000
+pub const PIXELS_MOST: u64 = 6_000_000
+
+pub const PRESETS: [(u64, u64); 5] = [(800, 600), (1024, 768), (1440, 900), (1080, 1080), (1920, 1080)]
+
+/// Why a picture cannot have this size, or nothing when it can. Neither can be read when it is `None`.
+pub fn size_fault(w: Option<f64>, h: Option<f64>) -> str {
+    let .Some(x) = w else { return "Enter a width and a height." }
+    let .Some(y) = h else { return "Enter a width and a height." }
+    if x != x.floor() || y != y.floor() { return "Width and height must be whole numbers." }
+    if x < SIDE_LEAST.to_f64() || y < SIDE_LEAST.to_f64() { return "Minimum size is 16 × 16 px." }
+    if x > SIDE_MOST.to_f64() || y > SIDE_MOST.to_f64() { return "Maximum side length is 3,000 px." }
+    if x * y > PIXELS_MOST.to_f64() { return "That is over 6 megapixels. Try something a little smaller." }
+    ""
+}
+
+/// The largest size with the same proportions that is allowed. Never larger than it was.
+pub fn fit_within(w: u64, h: u64) -> (u64, u64, bool) {
+    if w == 0 || h == 0 { return (0, 0, false) }
+    let (x, y) = (w.to_f64(), h.to_f64())
+    let most = SIDE_MOST.to_f64()
+    let k = (most / x).min(most / y).min(1.0)
+    if x * y * k * k > PIXELS_MOST.to_f64() { k = k.min((PIXELS_MOST.to_f64() / (x * y)).sqrt()) }
+    if k >= 1.0 { return (w, h, false) }
+    (std.num.max<u64>((x * k).floor().to_u64(), 1), std.num.max<u64>((y * k).floor().to_u64(), 1), true)
+}
+
+/// Where the old picture lands on a canvas of another size. `ax` and `ay` are 0, 1 or 2: start, middle or end.
+pub fn landing(was: u64, now: u64, anchor: u64) -> i64 {
+    let gap = now.to_f64() - was.to_f64()
+    let from = round_up(anchor.to_f64() / 2.0 * (0.0 - gap).max(0.0))
+    let to = round_up(anchor.to_f64() / 2.0 * gap.max(0.0))
+    (to - from).to_i64()
+}
+
+priv fn fixed(v: f64, places: u32) -> str {
+    let k: f64 = if places == 1 { 10.0 } else { 100.0 }
+    let n = round_up(v * k).to_u64()
+    let (whole, rest) = (n / k.to_u64(), n % k.to_u64())
+    if places == 1 { "${whole}.${rest}" } else { "${whole}.${if rest < 10 { "0" } else { "" }}${rest}" }
+}
+
+pub fn write_bytes(bytes: Option<u64>) -> str {
+    let .Some(n) = bytes else { return "—" }
+    if n < 1024 { return "${n} B" }
+    if n < 1024 * 1024 { let k = n.to_f64() / 1024.0; return if k >= 100.0 { "${round_up(k).to_u64()} KB" } else { "${fixed(k, 1)} KB" } }
+    "${fixed(n.to_f64() / 1048576.0, 2)} MB"
+}
+
+/// 1234567 as 1,234,567.
+pub fn grouped(n: u64) -> str {
+    let s = "${n}"
+    let out = ""
+    for i in 0..s.len() { if i > 0 && (s.len() - i) % 3 == 0 { out.push(",") }; out.push(s[i..i + 1]) }
+    out
+}
+
+/// The name of a file without its folder and its ending.
+pub fn file_stem(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { from = i + 1 } }
+    let end = path.len()
+    for i in from..path.len() { if path.byte(i) == '.' && i > from { end = i } }
+    let name = path[from..end].trim().clone()
+    if name.len() == 0 { "Untitled" } else { name }
+}
+
+priv fn at_edge(c: u8) -> bool { c == '-' || c == '.' || c == ' ' }
+
+/// A name a file can have.
+pub fn safe_name(name: str) -> str {
+    let out = ""
+    let last: u32 = 0
+    for c in name.trim().chars() {
+        let bad = c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+        let to: u32 = if bad { '-' } else if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }
+        if (bad || to == ' ') && to == last { continue }
+        last = to
+        std.text.push_scalar(mut out, to)
+    }
+    let (a, b) = (0u64, out.len())
+    while a < b && at_edge(out.byte(a)) { a += 1 }
+    while b > a && at_edge(out.byte(b - 1)) { b -= 1 }
+    if a == b { "untitled" } else { out[a..b].clone() }
+}
