@@ -55,6 +55,8 @@ pub struct Canvas {
     ink: Pix = Pix { w: 0, h: 0, px: [] }
     ink_x: i64 = 0
     ink_y: i64 = 0
+    /// Goes up with every new drawing of the text.
+    ink_mark: u64 = 0
     // Where the picture sits.
     zoom: f64 = 1.0
     pan_x: f64 = 0.0

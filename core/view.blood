@@ -1,0 +1,208 @@
+/// The picture as the screen shows it, cut into square tiles of screen pixels.
+///
+/// From full size up a pixel stays a sharp square. Below that, pixels blend.
+namespace paint
+
+pub const TILE: u64 = 512
+
+/// The two greys behind a see-through picture, and how many points wide their squares are.
+pub const CHECK_A: u32 = 0xffd8d8d8
+pub const CHECK_B: u32 = 0xfff5f5f5
+pub const CHECK: f64 = 8.0
+
+/// How many screen pixels the paper takes. The last one may only be covered in part.
+pub fn reach_of(n: u64, k: f64) -> u64 { std.num.max<u64>((n.to_f64() * k - 0.001).ceil().to_u64(), 1) }
+
+/// Which source pixels one screen pixel takes, and how much of each, of 256.
+priv struct Taps { first: Vec<u32>, share: Vec<u32>, each: u64 }
+
+/// A tent over every pixel: between two neighbours when growing, over all it covers when shrinking.
+priv fn taps_of(from: u64, n: u64, k: f64, most: u64) -> Taps {
+    let half = (1.0 / k).max(1.0)
+    let each = (half * 2.0).ceil().to_u64() + 1
+    let t = Taps { first: [], share: Vec.filled<u32>(n * each, 0), each }
+    for i in 0..n {
+        let mid = ((from + i).to_f64() + 0.5) / k - 0.5
+        let lo = (mid - half).ceil()
+        let total: f64 = 0.0
+        for j in 0..each { total += (1.0 - (lo + j.to_f64() - mid).abs() / half).max(0.0) }
+        let start = clamp_to(lo, 0.0, (most - 1).to_f64()).to_u64()
+        t.first.push(start.to_u32())
+        let given: u32 = 0
+        let (best, best_at) = (0u32, i * each)
+        for j in 0..each {
+            let at = clamp_to(lo + j.to_f64(), 0.0, (most - 1).to_f64()).to_u64() - start
+            let w = round_up((1.0 - (lo + j.to_f64() - mid).abs() / half).max(0.0) / total * 256.0).to_u32()
+            t.share[i * each + at] += w
+            given += w
+            if t.share[i * each + at] > best { best = t.share[i * each + at]; best_at = i * each + at }
+        }
+        // Rounding may leave a little over or short.
+        t.share[best_at] = best + 256 - given
+    }
+    t
+}
+
+@overflow(wrap)
+priv fn premul(c: u32) -> u32 {
+    let a = c >> 24
+    if a == 255 { return c }
+    if a == 0 { return 0 }
+    rgba(by_255(red_of(c) * a), by_255(green_of(c) * a), by_255(blue_of(c) * a), a)
+}
+
+@overflow(wrap)
+priv fn straight(c: u32) -> u32 {
+    let a = c >> 24
+    if a == 255 || a == 0 { return c }
+    let h = a / 2
+    rgba(std.num.min<u32>((red_of(c) * 255 + h) / a, 255), std.num.min<u32>((green_of(c) * 255 + h) / a, 255), std.num.min<u32>((blue_of(c) * 255 + h) / a, 255), a)
+}
+
+/// `a` of a picture grown or shrunk by `k`, with pixels that blend.
+@overflow(wrap)
+priv fn blended(src: Pix, k: f64, a: Area) -> Pix {
+    let across = taps_of(a.x, a.w, k, src.w)
+    let down = taps_of(a.y, a.h, k, src.h)
+    let y0 = down.first[0].to_u64()
+    let y1 = std.num.min<u64>(down.first[a.h - 1].to_u64() + down.each, src.h)
+    // Across first: every source row this needs, already as wide as the result.
+    let mid: Vec<u32> = Vec.filled<u32>(a.w * (y1 - y0), 0)
+    for y in y0..y1 {
+        let from: [u32] = src.px.view_of()[y * src.w..(y + 1) * src.w]
+        let to: [u32] = mid.slice_mut((y - y0) * a.w, (y - y0 + 1) * a.w)
+        for x in 0..to.len() {
+            let s = across.first[x].to_u64()
+            let (rb, ga) = (0x800080u32, 0x800080u32)
+            for j in 0..across.each {
+                let w = across.share[x * across.each + j]
+                if w == 0 { continue }
+                let c = premul(from[s + j])
+                rb += (c & 0xff00ff) * w
+                ga += ((c >> 8) & 0xff00ff) * w
+            }
+            to[x] = ((rb >> 8) & 0xff00ff) | (ga & 0xff00ff00)
+        }
+    }
+    let out = Pix.new(a.w, a.h, 0)
+    let sum_rb: Vec<u32> = Vec.filled<u32>(a.w, 0)
+    let sum_ga: Vec<u32> = Vec.filled<u32>(a.w, 0)
+    for y in 0..a.h {
+        fill_row(mut sum_rb.slice_mut(0, a.w), 0x800080)
+        fill_row(mut sum_ga.slice_mut(0, a.w), 0x800080)
+        let rb: [u32] = sum_rb.slice_mut(0, a.w)
+        let ga: [u32] = sum_ga.slice_mut(0, a.w)
+        for j in 0..down.each {
+            let w = down.share[y * down.each + j]
+            if w == 0 { continue }
+            let r = down.first[y].to_u64() + j - y0
+            let from: [u32] = mid.view_of()[r * a.w..(r + 1) * a.w]
+            for x in 0..rb.len() { let c = from[x]; rb[x] += (c & 0xff00ff) * w; ga[x] += ((c >> 8) & 0xff00ff) * w }
+        }
+        let to: [u32] = out.px.slice_mut(y * a.w, (y + 1) * a.w)
+        for x in 0..to.len() { to[x] = straight(((rb[x] >> 8) & 0xff00ff) | (ga[x] & 0xff00ff00)) }
+    }
+    out
+}
+
+/// `a` of a picture grown by `k`, with pixels that stay squares.
+priv fn squared(src: Pix, k: f64, a: Area) -> Pix {
+    let out = Pix.new(a.w, a.h, 0)
+    let xs: Vec<u32> = Vec.filled<u32>(a.w, 0)
+    for x in 0..a.w { xs[x] = std.num.min<u64>((((a.x + x).to_f64() + 0.5) / k).to_u64(), src.w - 1).to_u32() }
+    let last: u64 = src.h
+    for y in 0..a.h {
+        let sy = std.num.min<u64>((((a.y + y).to_f64() + 0.5) / k).to_u64(), src.h - 1)
+        let at = y * a.w
+        if sy == last {
+            out.px.copy_within(at, at - a.w, a.w)
+            continue
+        }
+        last = sy
+        let from: [u32] = src.px.view_of()[sy * src.w..(sy + 1) * src.w]
+        let row: [u32] = out.px.slice_mut(at, at + a.w)
+        for x in 0..row.len() { row[x] = from[xs[x].to_u64()] }
+    }
+    out
+}
+
+/// What is drawn over the layers while it is still being made.
+pub struct Overlay { kind: u32 = 0, area: Area = Area {}, mark: str = "" }
+
+/// The pixels of the picture that something unfinished covers, and a mark that changes with it.
+pub fn Canvas.overlay(c: Canvas) -> Overlay {
+    if c.lifted is .Some(t) { return Overlay { kind: 1, area: c.spread(t), mark: "${t.cx},${t.cy},${t.w},${t.h},${t.angle}" } }
+    if c.mode is .Shape { tool, start, end } {
+        let f = frame_of(start, end)
+        let r = c.size.max(1.0) / 2.0 + 2.0
+        return Overlay { kind: 2, area: area_around(f.x - r, f.y - r, f.x + f.w + r, f.y + f.h + r, c.doc.w, c.doc.h), mark: "${tool},${start.x},${start.y},${end.x},${end.y}" }
+    }
+    if c.draft is .Some(d) && c.ink.w > 0 {
+        let (x, y) = (d.x + c.ink_x.to_f64(), d.y + c.ink_y.to_f64())
+        return Overlay { kind: 3, area: area_around(x - 1.0, y - 1.0, x + c.ink.w.to_f64() + 1.0, y + c.ink.h.to_f64() + 1.0, c.doc.w, c.doc.h), mark: "${c.ink_mark}" }
+    }
+    Overlay {}
+}
+
+/// One tile, with `k` screen pixels for each of the picture and `check` for a square of the grey behind it. The layers must be fresh.
+pub fn Canvas.tile(c: Canvas, col: u64, row: u64, k: f64, check: f64) -> Pix {
+    let src: view Pix = c.doc.seen()
+    let (wide, tall) = (reach_of(src.w, k), reach_of(src.h, k))
+    let a = Area { x: col * TILE, y: row * TILE, w: TILE, h: TILE }.meet(Area { x: 0, y: 0, w: wide, h: tall })
+    let sharp = c.zoom >= 1.0
+    let out = if sharp { squared(src, k, a) } else { blended(src, k, a) }
+    under_lay(mut out, a, c.doc.white, check)
+    let (ox, oy) = (a.x.to_f64(), a.y.to_f64())
+    let all = out.whole()
+    if c.lifted is .Some(t) { out.stamp(c.float, Transform { cx: t.cx * k - ox, cy: t.cy * k - oy, w: t.w * k, h: t.h * k, ..t }, all) }
+    if c.mode is .Shape { tool, start, end } {
+        let m = shape_mask(tool, Pt { x: start.x * k - ox, y: start.y * k - oy }, Pt { x: end.x * k - ox, y: end.y * k - oy }, c.size.max(1.0) * k, c.filled, all)
+        out.tint(m, pixel_of(c.inked), m.area)
+    }
+    if c.draft is .Some(d) && c.ink.w > 0 {
+        let (x, y) = ((d.x + c.ink_x.to_f64()) * k - ox, (d.y + c.ink_y.to_f64()) * k - oy)
+        let (w, h) = (c.ink.w.to_f64() * k, c.ink.h.to_f64() * k)
+        if sharp { out.stamp(c.ink, Transform { cx: x + w / 2.0, cy: y + h / 2.0, w, h }, all) } else {
+            let small = blended(c.ink, k, Area { x: 0, y: 0, w: reach_of(c.ink.w, k), h: reach_of(c.ink.h, k) })
+            let (sw, sh) = (small.w.to_f64(), small.h.to_f64())
+            out.stamp(small, Transform { cx: round_up(x) + sw / 2.0, cy: round_up(y) + sh / 2.0, w: sw, h: sh }, all)
+        }
+    }
+    trim_edge(mut out, a, src.w.to_f64() * k, src.h.to_f64() * k)
+    out
+}
+
+/// Puts white, or the grey squares, behind what can be seen through.
+@overflow(wrap)
+priv fn under_lay(mut p: Pix, a: Area, white: bool, check: f64) {
+    for y in 0..a.h {
+        let band = ((a.y + y).to_f64() / check).to_u64()
+        let row: [u32] = p.px.slice_mut(y * a.w, (y + 1) * a.w)
+        for x in 0..row.len() {
+            let c = row[x]
+            if c >> 24 == 255 { continue }
+            let under = if white { WHITE } else if (((a.x + x).to_f64() / check).to_u64() + band) % 2 == 0 { CHECK_A } else { CHECK_B }
+            row[x] = if c >> 24 == 0 { under } else { over(under, c, 255) }
+        }
+    }
+}
+
+/// Where the paper ends inside a screen pixel, that pixel is only covered in part.
+priv fn trim_edge(mut p: Pix, a: Area, w: f64, h: f64) {
+    let (px, py) = (w - (a.right() - 1).to_f64(), h - (a.bottom() - 1).to_f64())
+    if px < 0.999 { let k = round_up(px.max(0.0) * 255.0).to_u32(); for y in 0..a.h { let i = y * a.w + a.w - 1; p.px[i] = (p.px[i] & 0xffffff) | (k << 24) } }
+    if py < 0.999 { let k = round_up(py.max(0.0) * 255.0).to_u32(); for x in 0..a.w { let i = (a.h - 1) * a.w + x; p.px[i] = (p.px[i] & 0xffffff) | (by_255((p.px[i] >> 24) * k) << 24) } }
+}
+
+/// The one colour of a tile, when it has only one.
+pub fn Pix.one_colour(p: Pix) -> Option<u32> { if p.px.len() > 0 && p.is_only(p.px[0]) && p.px[0] >> 24 == 255 { .Some(p.px[0]) } else { .None } }
+
+/// The tiles that a part of the picture touches, as columns and rows.
+pub fn tiles_of(a: Area, k: f64) -> Area {
+    if a.is_empty() { return Area {} }
+    // Blending looks a pixel or two further.
+    let far = (2.0 / k).max(1.0) + 1.0
+    let t = TILE.to_f64()
+    let (x0, y0) = (((a.x.to_f64() - far) * k / t).max(0.0).to_u64(), ((a.y.to_f64() - far) * k / t).max(0.0).to_u64())
+    Area { x: x0, y: y0, w: ((a.right().to_f64() + far) * k / t).to_u64() + 1 - x0, h: ((a.bottom().to_f64() + far) * k / t).to_u64() + 1 - y0 }
+}

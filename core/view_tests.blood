@@ -1,0 +1,50 @@
+namespace paint
+
+priv fn shown(w: u64, h: u64, zoom: f64) -> Canvas { let c = Canvas.new(Doc.new(w, h, true, "x")); c.lay_out(600.0, 400.0); c.zoom = zoom; c }
+
+test "pixels stay squares when they grow" {
+    let c = shown(100, 60, 2.0)
+    c.doc.layers[0].pix.put(3, 4, 0xff0000ff)
+    let t = c.tile(0, 0, 4.0, 16.0)
+    assert t.w == 400 && t.h == 240 && t.at(12, 16) == 0xff0000ff && t.at(15, 19) == 0xff0000ff && t.at(16, 16) == WHITE && t.at(11, 16) == WHITE
+}
+
+test "tiles meet without a seam" {
+    let c = shown(700, 60, 1.0)
+    for x in 0..700u64 { c.doc.layers[0].pix.put(x, 5, rgba((x % 256).to_u32(), 9, 9, 255)) }
+    let (a, b) = (c.tile(0, 0, 1.0, 8.0), c.tile(1, 0, 1.0, 8.0))
+    assert a.w == 512 && b.w == 188 && red_of(a.at(511, 5)) == 255 && red_of(b.at(0, 5)) == 0
+}
+
+test "shrinking keeps the average, and flat colour stays flat" {
+    let c = shown(300, 300, 0.25)
+    for y in 0..300u64 { for x in 0..300u64 { if (x + y) % 2 == 0 { c.doc.layers[0].pix.put(x, y, 0xff000000) } } }
+    let t = c.tile(0, 0, 0.5, 16.0)
+    let g = red_of(t.at(70, 70))
+    assert t.w == 150 && g >= 125 && g <= 130 && alpha_of(t.at(70, 70)) == 255
+    let flat = shown(333, 217, 0.37)
+    assert flat.tile(0, 0, 0.74, 16.0).at(100, 100) == WHITE
+}
+
+test "grey squares show through, and the last pixel is only covered in part" {
+    let c = Canvas.new(Doc.new(101, 20, false, "x"))
+    c.zoom = 1.25
+    let t = c.tile(0, 0, 1.25, 8.0)
+    assert t.w == 127 && t.at(0, 0) == CHECK_A && t.at(8, 0) == CHECK_B && t.at(8, 8) == CHECK_A && alpha_of(t.at(126, 0)) == 64 && t.one_colour() is .None
+    assert shown(50, 50, 1.0).tile(0, 0, 1.0, 8.0).one_colour() == .Some(WHITE)
+}
+
+test "what is being drawn shows where it will land" {
+    let c = shown(100, 100, 1.0)
+    c.take_tool(.Rect)
+    c.filled = true
+    c.inked = 0xff0000
+    c.mode = .Shape { tool: .Rect, start: Pt { x: 10.0, y: 10.0 }, end: Pt { x: 20.0, y: 20.0 } }
+    let t = c.tile(0, 0, 2.0, 16.0)
+    assert t.at(20, 20) == rgba(255, 0, 0, 255) && t.at(39, 39) == rgba(255, 0, 0, 255) && t.at(40, 40) == WHITE && c.overlay().area.w >= 10
+}
+
+test "a change only touches the tiles around it" {
+    assert tiles_of(Area { x: 10, y: 10, w: 5, h: 5 }, 2.0) == Area { x: 0, y: 0, w: 1, h: 1 }
+    assert tiles_of(Area { x: 250, y: 600, w: 20, h: 1 }, 2.0) == Area { x: 0, y: 2, w: 2, h: 1 }
+}
