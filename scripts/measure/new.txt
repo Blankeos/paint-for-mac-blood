@@ -1,0 +1,50 @@
+# The steps of old.js, for the new app: `paint --watch DIR --home DIR --press new.txt`
+wait 300
+type b
+down 610,500
+glide small-stroke stroke 120 610,500 0,0
+up 610,500
+wait 300
+glide small-scroll wheel 120 610,500 2,3
+key cmd+0
+glide small-zoom zoom 120 610,500 0,0
+key cmd+0
+type g
+glide small-fill fill 40 0,0 0,0
+glide small-undo undo 40 0,0 0,0
+glide small-rotate rotate 40 0,0 0,0
+glide small-png png 20 0,0 0,0
+wait 300
+# 3000 by 2000 with four layers, each with a stroke on it
+key cmd+n
+key cmd+a
+type 3000
+click 730,294
+key cmd+a
+type 2000
+key enter
+wait 500
+type b
+drag 300,400 500,500 700,420
+click 1007,772
+drag 300,420 500,520 700,440
+click 1007,772
+drag 300,440 500,540 700,460
+click 1007,772
+drag 300,460 500,560 700,480
+wait 500
+say
+down 610,500
+glide large-stroke stroke 120 610,500 0,0
+up 610,500
+wait 500
+glide large-scroll wheel 120 610,500 2,3
+key cmd+0
+glide large-zoom zoom 120 610,500 0,0
+key cmd+0
+type g
+glide large-fill fill 12 0,0 0,0
+glide large-undo undo 12 0,0 0,0
+glide large-rotate rotate 12 0,0 0,0
+glide large-png png 8 0,0 0,0
+wait 500
