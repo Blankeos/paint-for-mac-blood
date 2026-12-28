@@ -1,0 +1,48 @@
+namespace paint
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+
+test "angles are tidied and snapped" {
+    assert near(tidy_angle(PI * 3.0), PI) && near(tidy_angle(-PI), PI) && near(tidy_angle(PI * 2.5), PI / 2.0)
+    assert near(degrees(snap_angle(PI / 180.0 * 22.0)), 15.0) && near(degrees(snap_angle(PI / 180.0 * 23.0)), 30.0)
+}
+
+test "a corner keeps the proportions and the corner across" {
+    let t = transform_of(Frame { x: 10.0, y: 20.0, w: 40.0, h: 20.0 })
+    let a = t.pull(.SE, Pt { x: 90.0, y: 60.0 }, false)
+    assert near(a.w, 80.0) && near(a.h, 40.0) && near(a.cx - a.w / 2.0, 10.0) && near(a.cy - a.h / 2.0, 20.0)
+    let b = t.pull(.SE, Pt { x: 90.0, y: 30.0 }, true)
+    assert near(b.w, 80.0) && near(b.h, 10.0)
+    let c = t.pull(.NW, Pt { x: 500.0, y: 500.0 }, false)
+    assert c.w >= 1.0 && c.h >= 1.0 && near(c.cx + c.w / 2.0, 50.0) && near(c.cy + c.h / 2.0, 40.0)
+}
+
+test "a side changes one direction only, even when turned" {
+    let t = Transform { cx: 0.0, cy: 0.0, w: 10.0, h: 10.0, angle: PI / 2.0 }
+    let a = t.pull(.E, Pt { x: 0.0, y: 25.0 }, false)
+    assert near(a.w, 30.0) && near(a.h, 10.0) && near(a.cy, 10.0) && near(a.cx, 0.0)
+}
+
+test "points inside a turned box" {
+    let t = Transform { cx: 0.0, cy: 0.0, w: 100.0, h: 2.0, angle: PI / 4.0 }
+    assert t.has(Pt { x: 30.0, y: 30.0 }) && !t.has(Pt { x: 30.0, y: 0.0 })
+    let b = t.bounds()
+    assert near(b.w, 102.0 / 2.0f64.sqrt()) && near(b.h, b.w)
+    assert near(t.angle_to(Pt { x: 0.0, y: -10.0 }), 0.0) && near(t.angle_to(Pt { x: 10.0, y: 0.0 }), PI / 2.0)
+}
+
+test "a stamp lands on whole pixels, and doubles with sharp edges" {
+    let s = Pix.new(2, 2, WHITE)
+    s.put(1, 0, rgba(255, 0, 0, 255))
+    s.put(0, 1, 0)
+    let d = Pix.new(8, 8, 0xff000000)
+    d.stamp(s, Transform { cx: 3.0, cy: 3.0, w: 2.0, h: 2.0 }, d.whole())
+    assert d.at(2, 2) == WHITE && d.at(3, 2) == rgba(255, 0, 0, 255) && d.at(2, 3) == 0xff000000 && d.at(1, 2) == 0xff000000 && d.at(4, 3) == 0xff000000
+    let e = Pix.new(8, 8, 0)
+    e.stamp(s, Transform { cx: 4.0, cy: 4.0, w: 4.0, h: 4.0 }, e.whole())
+    assert e.at(2, 2) == WHITE && e.at(3, 3) == WHITE && e.at(4, 2) == rgba(255, 0, 0, 255) && e.at(5, 3) == rgba(255, 0, 0, 255) && e.at(3, 4) == 0
+    // A half turn puts the corners the other way round.
+    let f = Pix.new(8, 8, 0)
+    f.stamp(s, Transform { cx: 4.0, cy: 4.0, w: 2.0, h: 2.0, angle: PI }, f.whole())
+    assert f.at(4, 4) == WHITE && f.at(3, 4) == rgba(255, 0, 0, 255) && f.at(4, 3) == 0
+}

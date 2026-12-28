@@ -1,0 +1,122 @@
+/// Where a lifted piece of the picture sits, and what the handles around it do.
+namespace paint
+
+pub const PI: f64 = 3.141592653589793
+
+@derive(Copy, Eq, Show) pub struct Pt { x: f64 = 0.0, y: f64 = 0.0 }
+
+/// A box that may lie between pixels.
+@derive(Copy, Eq, Show) pub struct Frame { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+
+pub fn Frame.has(f: Frame, p: Pt) -> bool { p.x >= f.x && p.y >= f.y && p.x <= f.x + f.w && p.y <= f.y + f.h }
+
+pub fn frame_of(a: Pt, b: Pt) -> Frame { Frame { x: a.x.min(b.x), y: a.y.min(b.y), w: (a.x - b.x).abs(), h: (a.y - b.y).abs() } }
+
+@derive(Copy, Eq, Show) pub struct Transform { cx: f64, cy: f64, w: f64, h: f64, angle: f64 = 0.0 }
+
+@derive(Copy, Eq, Show) pub enum Handle { NW, N, NE, E, SE, S, SW, W }
+pub const HANDLES: [Handle; 8] = [.NW, .N, .NE, .E, .SE, .S, .SW, .W]
+
+/// Which way a handle pulls: -1, 0 or 1 across and down.
+pub fn Handle.pull(h: Handle) -> (f64, f64) {
+    match h { .NW => (-1.0, -1.0), .N => (0.0, -1.0), .NE => (1.0, -1.0), .E => (1.0, 0.0), .SE => (1.0, 1.0), .S => (0.0, 1.0), .SW => (-1.0, 1.0), .W => (-1.0, 0.0) }
+}
+
+pub fn clamp_to(v: f64, lo: f64, hi: f64) -> f64 { hi.min(lo.max(v)) }
+
+/// Halves go up, as they do in JavaScript.
+pub fn round_up(v: f64) -> f64 { (v + 0.5).floor() }
+
+pub fn tidy_angle(angle: f64) -> f64 {
+    let a = angle
+    while a > PI { a -= PI * 2.0 }
+    while a <= -PI { a += PI * 2.0 }
+    a
+}
+
+pub fn degrees(angle: f64) -> f64 { angle * 180.0 / PI }
+pub fn snap_angle(angle: f64) -> f64 { let step = PI / 12.0; round_up(angle / step) * step }
+pub fn spin(x: f64, y: f64, angle: f64) -> Pt { let (c, s) = (angle.cos(), angle.sin()); Pt { x: x * c - y * s, y: x * s + y * c } }
+
+pub fn transform_of(f: Frame) -> Transform { Transform { cx: f.x + f.w / 2.0, cy: f.y + f.h / 2.0, w: f.w.max(1.0), h: f.h.max(1.0) } }
+
+pub fn Transform.corners(t: Transform) -> [Pt; 4] {
+    let (hw, hh) = (t.w / 2.0, t.h / 2.0)
+    let out: [Pt; 4] = [spin(0.0 - hw, 0.0 - hh, t.angle), spin(hw, 0.0 - hh, t.angle), spin(hw, hh, t.angle), spin(0.0 - hw, hh, t.angle)]
+    for i in 0..4u64 { out[i] = Pt { x: out[i].x + t.cx, y: out[i].y + t.cy } }
+    out
+}
+
+pub fn Transform.bounds(t: Transform) -> Frame {
+    let c = t.corners()
+    let (l, u, r, d) = (c[0].x, c[0].y, c[0].x, c[0].y)
+    for p in c { l = l.min(p.x); u = u.min(p.y); r = r.max(p.x); d = d.max(p.y) }
+    Frame { x: l, y: u, w: r - l, h: d - u }
+}
+
+pub fn Transform.has(t: Transform, p: Pt) -> bool {
+    let q = spin(p.x - t.cx, p.y - t.cy, 0.0 - t.angle)
+    q.x.abs() <= t.w / 2.0 && q.y.abs() <= t.h / 2.0
+}
+
+/// The handle for turning starts above the middle of the top, so straight up is zero.
+pub fn Transform.angle_to(t: Transform, p: Pt) -> f64 { tidy_angle((p.y - t.cy).atan2(p.x - t.cx) + PI / 2.0) }
+
+/// Pulls a handle to `p`. The side or corner across from it stays where it is, and a corner keeps the proportions unless `free`.
+pub fn Transform.pull(t: Transform, handle: Handle, p: Pt, free: bool) -> Transform {
+    let (sx, sy) = handle.pull()
+    let (cos, sin) = (t.angle.cos(), t.angle.sin())
+    let (lx, ly) = (0.0 - sx * t.w / 2.0, 0.0 - sy * t.h / 2.0)
+    let ax = t.cx + lx * cos - ly * sin
+    let ay = t.cy + lx * sin + ly * cos
+    let (dx, dy) = (p.x - ax, p.y - ay)
+    let (x, y) = ((dx * cos + dy * sin) * sx, (dy * cos - dx * sin) * sy)
+    let w = if sx != 0.0 { x.max(1.0) } else { t.w }
+    let h = if sy != 0.0 { y.max(1.0) } else { t.h }
+    if sx != 0.0 && sy != 0.0 && !free {
+        let f = ((x / t.w + y / t.h) / 2.0).max(1.0 / t.w).max(1.0 / t.h)
+        w = (t.w * f).max(1.0)
+        h = (t.h * f).max(1.0)
+    }
+    let (mx, my) = (sx * w / 2.0, sy * h / 2.0)
+    Transform { cx: ax + mx * cos - my * sin, cy: ay + mx * sin + my * cos, w, h, angle: t.angle }
+}
+
+/// Lays `src` over `dst` where `t` puts it, taking the nearest pixel. `t` is in pixels of `dst`, and only `only` is touched.
+@overflow(wrap)
+pub fn Pix.stamp(mut dst: Pix, src: Pix, t: Transform, only: Area) {
+    let b = t.bounds()
+    let a = area_around(b.x, b.y, b.x + b.w, b.y + b.h, dst.w, dst.h).meet(only)
+    if a.is_empty() || src.w == 0 || src.h == 0 { return }
+    let (cos, sin) = ((0.0 - t.angle).cos(), (0.0 - t.angle).sin())
+    let (sw, sh) = (src.w.to_f64(), src.h.to_f64())
+    // From one pixel to the next, the place in the source moves by the same steps.
+    let (ux, uy) = (cos / t.w * sw, 0.0 - sin / t.w * sw)
+    let (vx, vy) = (sin / t.h * sh, cos / t.h * sh)
+    let w = dst.w
+    for y in a.y..a.bottom() {
+        let dx = a.x.to_f64() + 0.5 - t.cx
+        let dy = y.to_f64() + 0.5 - t.cy
+        let u0 = dx * ux + dy * uy + sw / 2.0
+        let v0 = dx * vx + dy * vy + sh / 2.0
+        let row: [u32] = dst.px.slice_mut(y * w + a.x, y * w + a.right())
+        if t.angle == 0.0 {
+            if v0 < 0.0 || v0 >= sh { continue }
+            let from: [u32] = src.px.view_of()[v0.to_u64() * src.w..(v0.to_u64() + 1) * src.w]
+            for i in 0..row.len() {
+                let u = u0 + i.to_f64() * ux
+                if u < 0.0 || u >= sw { continue }
+                let c = from[u.to_u64()]
+                row[i] = if c >> 24 == 255 { c } else { over(row[i], c, 255) }
+            }
+            continue
+        }
+        for i in 0..row.len() {
+            let k = i.to_f64()
+            let (u, v) = (u0 + k * ux, v0 + k * vx)
+            if u < 0.0 || u >= sw || v < 0.0 || v >= sh { continue }
+            let c = src.px[v.to_u64() * src.w + u.to_u64()]
+            row[i] = if c >> 24 == 255 { c } else { over(row[i], c, 255) }
+        }
+    }
+}
