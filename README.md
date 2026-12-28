@@ -64,6 +64,7 @@ Strokes, fill, undo, turning and zoom are processor time for each step, over all
 ## What differs from the original
 
 - Needs macOS 15 or later. There is no web version.
+- The window has one row on top instead of three. The Mac's own window buttons, the menus, the quick buttons and the picture's name share it, which leaves 58 more points for the picture. A dot after the name means unsaved changes.
 - On its first start it follows the Mac's light or dark. The original's window always starts light.
 - Dialogs dim what is behind them. The original also blurs it a little.
 - Scrolling over a selection pans or zooms, and `space` drag pans there too. In the original neither does anything.
