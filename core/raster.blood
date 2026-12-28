@@ -1,0 +1,215 @@
+/// Shapes to coverage: how much of each pixel a line, an ellipse or a path covers, of 255.
+namespace paint
+
+/// Coverage for the pixels of `area`.
+pub struct Mask { area: Area, a: Vec<u8> }
+
+pub fn Mask.new(area: Area) -> Mask { Mask { area, a: Vec.filled<u8>(area.w * area.h, 0) } }
+
+/// A line with round ends. Where two overlap, the greater coverage counts, so joints leave no mark.
+@overflow(wrap)
+pub fn Mask.line(mut m: Mask, p: Pt, q: Pt, r: f64) {
+    let far = r + 0.5
+    let near = (r - 0.5).max(0.0)
+    let near2 = if r > 0.5 { near * near } else { -1.0 }
+    let far2 = far * far
+    let a = m.area
+    let (ox, oy) = (a.x.to_f64(), a.y.to_f64())
+    let (x0, y0) = (p.x - ox, p.y - oy)
+    let (dx, dy) = (q.x - p.x, q.y - p.y)
+    let len2 = dx * dx + dy * dy
+    let inv = if len2 > 0.0 { 1.0 / len2 } else { 0.0 }
+    let top = (y0.min(y0 + dy) - far).floor().max(0.0).to_u64()
+    let bottom = std.num.min<u64>((y0.max(y0 + dy) + far).ceil().max(0.0).to_u64(), a.h)
+    for y in top..bottom {
+        let py = y.to_f64() + 0.5 - y0
+        // The part of the line close enough to matter to this row bounds the pixels it can touch.
+        let (t0, t1) = (0.0f64, 1.0f64)
+        if dy != 0.0 {
+            let (s, e) = ((py - far) / dy, (py + far) / dy)
+            t0 = s.min(e).max(0.0)
+            t1 = s.max(e).min(1.0)
+            if t0 > t1 { continue }
+        }
+        let (e0, e1) = (x0 + dx * t0, x0 + dx * t1)
+        let from = (e0.min(e1) - far).floor().max(0.0).to_u64()
+        let to = std.num.min<u64>((e0.max(e1) + far).ceil().max(0.0).to_u64(), a.w)
+        if from >= to { continue }
+        let row: [u8] = m.a.slice_mut(y * a.w + from, y * a.w + to)
+        let px = from.to_f64() + 0.5 - x0
+        let base = px * dx + py * dy
+        for i in 0..row.len() {
+            let k = i.to_f64()
+            let t = ((base + k * dx) * inv).max(0.0).min(1.0)
+            let ex = px + k - t * dx
+            let ey = py - t * dy
+            let d2 = ex * ex + ey * ey
+            if d2 >= far2 { continue }
+            let c: u8 = if d2 <= near2 { 255 } else { ((far - d2.sqrt()).min(1.0) * 255.0 + 0.5).to_u8() }
+            if c > row[i] { row[i] = c }
+        }
+    }
+}
+
+/// A curve with one control point, drawn with a round pen.
+pub fn Mask.curve(mut m: Mask, p: Pt, c: Pt, q: Pt, r: f64) {
+    // How far the curve strays from its chord decides how many straight pieces it needs.
+    let (bx, by) = (p.x - 2.0 * c.x + q.x, p.y - 2.0 * c.y + q.y)
+    let bend = (bx * bx + by * by).sqrt()
+    let n = (bend / 4.0 / 0.05).sqrt().ceil().max(1.0).min(64.0).to_u64()
+    let last = p
+    for i in 1..=n {
+        let t = i.to_f64() / n.to_f64()
+        let u = 1.0 - t
+        let next = Pt { x: u * u * p.x + 2.0 * u * t * c.x + t * t * q.x, y: u * u * p.y + 2.0 * u * t * c.y + t * t * q.y }
+        m.line(last, next, r)
+        last = next
+    }
+}
+
+pub fn Mask.outline_box(mut m: Mask, f: Frame, r: f64) {
+    let (a, b, c, d) = (Pt { x: f.x, y: f.y }, Pt { x: f.x + f.w, y: f.y }, Pt { x: f.x + f.w, y: f.y + f.h }, Pt { x: f.x, y: f.y + f.h })
+    m.line(a, b, r)
+    m.line(b, c, r)
+    m.line(c, d, r)
+    m.line(d, a, r)
+}
+
+/// How many straight pieces a round shape needs before nobody can tell.
+priv fn pieces(r: f64) -> u64 { if r < 0.5 { 8 } else { (PI / (1.0 - 0.01 / r.max(0.5)).acos()).ceil().max(12.0).min(1200.0).to_u64() } }
+
+pub fn Mask.outline_ellipse(mut m: Mask, f: Frame, r: f64) {
+    let (rx, ry) = ((f.w / 2.0).max(0.01), (f.h / 2.0).max(0.01))
+    let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0)
+    let n = pieces(rx.max(ry))
+    let last = Pt { x: cx + rx, y: cy }
+    for i in 1..=n {
+        let t = PI * 2.0 * i.to_f64() / n.to_f64()
+        let next = Pt { x: cx + rx * t.cos(), y: cy + ry * t.sin() }
+        m.line(last, next, r)
+        last = next
+    }
+}
+
+pub fn Mask.full_box(mut m: Mask, f: Frame) {
+    let a = m.area
+    let (x0, y0) = (f.x - a.x.to_f64(), f.y - a.y.to_f64())
+    let (x1, y1) = (x0 + f.w, y0 + f.h)
+    let across: Vec<f64> = Vec.with_capacity<f64>(a.w)
+    for x in 0..a.w { let l = x.to_f64(); across.push((x1.min(l + 1.0) - x0.max(l)).max(0.0)) }
+    for y in 0..a.h {
+        let t = y.to_f64()
+        let tall = (y1.min(t + 1.0) - y0.max(t)).max(0.0)
+        if tall == 0.0 { continue }
+        let row: [u8] = m.a.slice_mut(y * a.w, (y + 1) * a.w)
+        for x in 0..a.w { row[x] = (across[x] * tall * 255.0 + 0.5).to_u8() }
+    }
+}
+
+/// Collects the edges of closed shapes and turns them into exact coverage: every edge adds the area to its right.
+pub struct Edges { w: u64, h: u64, sum: Vec<f32> }
+
+pub fn Edges.new(w: u64, h: u64) -> Edges { Edges { w, h, sum: Vec.filled<f32>((w + 1) * h + 2, 0.0) } }
+
+pub fn Edges.edge(mut e: Edges, p: Pt, q: Pt) {
+    if p.y == q.y { return }
+    let (dir, a, b) = if p.y < q.y { (1.0f64, p, q) } else { (-1.0f64, q, p) }
+    let slope = (b.x - a.x) / (b.y - a.y)
+    let x = a.x
+    if a.y < 0.0 { x -= a.y * slope }
+    let (wide, w) = (e.w + 1, e.w.to_f64())
+    let from = a.y.max(0.0)
+    let y = from.to_u64()
+    let end = std.num.min<u64>(b.y.ceil().max(0.0).to_u64(), e.h)
+    while y < end {
+        let row = y * wide
+        let tall = (y.to_f64() + 1.0).min(b.y) - y.to_f64().max(a.y)
+        let next = x + slope * tall
+        let d = dir * tall
+        // Off to the left everything counts, and off to the right nothing does.
+        let (l, r) = (x.min(next).max(0.0).min(w), x.max(next).max(0.0).min(w))
+        let first = l.floor()
+        let i = first.to_u64()
+        let r_up = r.ceil()
+        if r_up <= first + 1.0 {
+            let mid = (l + r) * 0.5 - first
+            e.sum[row + i] = e.sum[row + i] + (d - d * mid).to_f32()
+            e.sum[row + i + 1] = e.sum[row + i + 1] + (d * mid).to_f32()
+        } else {
+            let s = 1.0 / (r - l)
+            let lf = l - first
+            let a0 = 0.5 * s * (1.0 - lf) * (1.0 - lf)
+            let rf = r - r_up + 1.0
+            let am = 0.5 * s * rf * rf
+            let last = r_up.to_u64()
+            e.sum[row + i] = e.sum[row + i] + (d * a0).to_f32()
+            if last == i + 2 {
+                e.sum[row + i + 1] = e.sum[row + i + 1] + (d * (1.0 - a0 - am)).to_f32()
+            } else {
+                let a1 = s * (1.5 - lf)
+                e.sum[row + i + 1] = e.sum[row + i + 1] + (d * (a1 - a0)).to_f32()
+                for k in i + 2..last - 1 { e.sum[row + k] = e.sum[row + k] + (d * s).to_f32() }
+                let a2 = a1 + (last - i - 3).to_f64() * s
+                e.sum[row + last - 1] = e.sum[row + last - 1] + (d * (1.0 - a2 - am)).to_f32()
+            }
+            e.sum[row + last] = e.sum[row + last] + (d * am).to_f32()
+        }
+        x = next
+        y += 1
+    }
+}
+
+/// What the collected shapes cover, `w * h` bytes.
+pub fn Edges.cover(e: Edges) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled<u8>(e.w * e.h, 0)
+    for y in 0..e.h {
+        let row: [f32] = e.sum.view_of()[y * (e.w + 1)..(y + 1) * (e.w + 1)]
+        let to: [u8] = out.slice_mut(y * e.w, (y + 1) * e.w)
+        let acc: f32 = 0.0
+        for x in 0..e.w { acc += row[x]; to[x] = (acc.abs().min(1.0) * 255.0 + 0.5).to_u8() }
+    }
+    out
+}
+
+pub fn Mask.full_ellipse(mut m: Mask, f: Frame) {
+    let e = Edges.new(m.area.w, m.area.h)
+    let (rx, ry) = ((f.w / 2.0).max(0.01), (f.h / 2.0).max(0.01))
+    let (cx, cy) = (f.x + f.w / 2.0 - m.area.x.to_f64(), f.y + f.h / 2.0 - m.area.y.to_f64())
+    let n = pieces(rx.max(ry))
+    let last = Pt { x: cx + rx, y: cy }
+    for i in 1..=n {
+        let t = PI * 2.0 * i.to_f64() / n.to_f64()
+        let next = if i == n { Pt { x: cx + rx, y: cy } } else { Pt { x: cx + rx * t.cos(), y: cy + ry * t.sin() } }
+        e.edge(last, next)
+        last = next
+    }
+    m.a = e.cover()
+}
+
+/// Paints `c` through a mask, onto the pixels of `only`.
+pub fn Pix.tint(mut p: Pix, m: Mask, c: u32, only: Area) {
+    let a = m.area.meet(only).meet(p.whole())
+    let w = p.w
+    for y in a.y..a.bottom() {
+        let from = (y - m.area.y) * m.area.w + a.x - m.area.x
+        let cover: [u8] = m.a.view_of()[from..from + a.w]
+        let row: [u32] = p.px.slice_mut(y * w + a.x, y * w + a.right())
+        for i in 0..row.len() {
+            let k = cover[i]
+            if k == 0 { continue }
+            row[i] = if k == 255 { c } else { over(row[i], c, k.to_u32()) }
+        }
+    }
+}
+
+/// Rubs out through a mask, down to nothing.
+pub fn Pix.erase(mut p: Pix, m: Mask) {
+    let a = m.area.meet(p.whole())
+    let w = p.w
+    for y in a.y..a.bottom() {
+        let from = (y - m.area.y) * m.area.w + a.x - m.area.x
+        let cover: [u8] = m.a.view_of()[from..from + a.w]
+        let row: [u32] = p.px.slice_mut(y * w + a.x, y * w + a.right())
+        for i in 0..row.len() { if cover[i] != 0 { row[i] = rub(row[i], cover[i].to_u32()) } }
+    }
+}

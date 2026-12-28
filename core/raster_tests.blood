@@ -1,0 +1,64 @@
+namespace paint
+
+priv fn total(m: Mask) -> f64 { let n: u64 = 0; for a in m.a { n += a.to_u64() }; n.to_f64() / 255.0 }
+
+priv fn room(w: u64, h: u64) -> Mask { Mask.new(Area { x: 0, y: 0, w, h }) }
+
+test "a dot covers the area of a circle" {
+    let m = room(40, 40)
+    m.line(Pt { x: 20.0, y: 20.0 }, Pt { x: 20.0, y: 20.0 }, 8.0)
+    assert (total(m) - PI * 64.0).abs() < 1.0 && m.a[20 * 40 + 20] == 255 && m.a[0] == 0
+}
+
+test "a thick line covers its length and both ends" {
+    let m = room(120, 80)
+    m.line(Pt { x: 20.0, y: 20.0 }, Pt { x: 80.0, y: 60.0 }, 6.0)
+    let want = (60.0f64 * 60.0 + 40.0 * 40.0).sqrt() * 12.0 + PI * 36.0
+    assert (total(m) - want).abs() < want * 0.005
+}
+
+test "a line on whole pixels has hard sides" {
+    let m = room(20, 10)
+    m.line(Pt { x: 4.0, y: 5.0 }, Pt { x: 16.0, y: 5.0 }, 2.0)
+    assert m.a[3 * 20 + 10] == 255 && m.a[6 * 20 + 10] == 255 && m.a[2 * 20 + 10] == 0 && m.a[7 * 20 + 10] == 0
+}
+
+test "only the pixels asked for are touched, wherever the line goes" {
+    let m = Mask.new(Area { x: 10, y: 10, w: 5, h: 5 })
+    m.line(Pt { x: -100.0, y: 12.5 }, Pt { x: 100.0, y: 12.5 }, 0.5)
+    assert total(m) == 5.0 && m.a[2 * 5] == 255
+}
+
+test "a curve stays between its ends and bends to its middle" {
+    let m = room(40, 40)
+    m.curve(Pt { x: 5.0, y: 30.0 }, Pt { x: 20.0, y: 2.0 }, Pt { x: 35.0, y: 30.0 }, 1.5)
+    assert m.a[16 * 40 + 20] == 255 && m.a[30 * 40 + 20] == 0 && m.a[29 * 40 + 5] > 100
+}
+
+test "full shapes cover their exact area" {
+    let e = room(60, 50)
+    e.full_ellipse(Frame { x: 5.3, y: 4.2, w: 40.5, h: 30.25 })
+    assert (total(e) - PI * 40.5 * 30.25 / 4.0).abs() < 1.5
+    let b = room(20, 20)
+    b.full_box(Frame { x: 2.5, y: 3.0, w: 10.0, h: 4.5 })
+    assert (total(b) - 45.0).abs() < 0.2 && b.a[3 * 20 + 2] == 128 && b.a[3 * 20 + 5] == 255 && b.a[7 * 20 + 5] == 128
+}
+
+test "outlines are hollow" {
+    let m = room(60, 60)
+    m.outline_ellipse(Frame { x: 10.0, y: 10.0, w: 40.0, h: 40.0 }, 2.0)
+    assert m.a[30 * 60 + 30] == 0 && m.a[30 * 60 + 10] == 255 && (total(m) - PI * 160.0).abs() < 2.0
+    let b = room(60, 60)
+    b.outline_box(Frame { x: 10.0, y: 10.0, w: 40.0, h: 20.0 }, 1.0)
+    assert b.a[20 * 60 + 30] == 0 && b.a[9 * 60 + 30] == 255 && b.a[10 * 60 + 30] == 255 && b.a[11 * 60 + 30] == 0
+}
+
+test "paint goes through a mask, and so does the eraser" {
+    let p = Pix.new(10, 10, WHITE)
+    let m = Mask.new(Area { x: 2, y: 2, w: 4, h: 4 })
+    m.full_box(Frame { x: 2.0, y: 2.0, w: 3.5, h: 4.0 })
+    p.tint(m, 0xff000000, p.whole())
+    assert p.at(2, 2) == 0xff000000 && p.at(5, 2) == rgba(127, 127, 127, 255) && p.at(6, 2) == WHITE
+    p.erase(m)
+    assert p.at(2, 2) == 0 && alpha_of(p.at(5, 2)) == 127 && p.at(6, 2) == WHITE
+}
