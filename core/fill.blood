@@ -1,0 +1,68 @@
+/// The bucket: colours everything joined to a pixel that looks like it.
+namespace paint
+
+@overflow(wrap)
+priv fn alike(c: u32, start: u32, tol: u32) -> bool {
+    if c == start { return true }
+    if tol == 0 { return false }
+    for shift in [0u32, 8u32, 16u32, 24u32] {
+        let (a, b) = ((c >> shift) & 255, (start >> shift) & 255)
+        if (if a > b { a - b } else { b - a }) > tol { return false }
+    }
+    true
+}
+
+@derive(Copy) priv struct Span { x: u32, y: u32 }
+
+/// Fills from `x0`, `y0` with `c`. Every channel of a pixel may be `tol` away from the first one. Gives the part that changed, or nothing when that pixel already has the colour.
+@overflow(wrap)
+pub fn Pix.flood(mut p: Pix, x0: u64, y0: u64, c: u32, tol: u32) -> Area {
+    let (w, h) = (p.w, p.h)
+    if x0 >= w || y0 >= h { return Area {} }
+    let start = p.at(x0, y0)
+    if start == c { return Area {} }
+    // What is painted may still look like the start, so what was done is kept apart: one bit for each pixel.
+    let wide = (w + 63) / 64
+    let seen: Vec<u64> = Vec.filled<u64>(wide * h, 0)
+    let todo: Vec<Span> = [Span { x: x0.to_u32(), y: y0.to_u32() }]
+    let (left, top, right, bottom) = (x0, y0, x0, y0)
+    while todo.len() > 0 {
+        let s = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        let y = s.y.to_u64()
+        let x = s.x.to_u64()
+        let bits = y * wide
+        if (seen[bits + x / 64] >> (x & 63)) & 1 != 0 { continue }
+        let a = x
+        let b = x + 1
+        {
+            let row: [u32] = p.px.slice_mut(y * w, (y + 1) * w)
+            while a > 0 && alike(row[a - 1], start, tol) { a -= 1 }
+            while b < w && alike(row[b], start, tol) { b += 1 }
+            fill_row(mut row[a..b], c)
+        }
+        let i = a
+        while i < b {
+            let end = std.num.min<u64>((i / 64 + 1) * 64, b)
+            let many = end - i
+            let mask: u64 = if many == 64 { std.u64.MAX } else { ((1u64 << many) - 1) << (i & 63) }
+            seen[bits + i / 64] = seen[bits + i / 64] | mask
+            i = end
+        }
+        left = std.num.min<u64>(left, a); right = std.num.max<u64>(right, b - 1)
+        top = std.num.min<u64>(top, y); bottom = std.num.max<u64>(bottom, y)
+        for step in 0..2u64 {
+            if step == 0 && y == 0 || step == 1 && y + 1 == h { continue }
+            let ny = if step == 0 { y - 1 } else { y + 1 }
+            let near: [u32] = p.px.view_of()[ny * w..(ny + 1) * w]
+            let marks: [u64] = seen.view_of()[ny * wide..(ny + 1) * wide]
+            let k = a
+            while k < b {
+                if (marks[k / 64] >> (k & 63)) & 1 != 0 || !alike(near[k], start, tol) { k += 1; continue }
+                todo.push(Span { x: k.to_u32(), y: ny.to_u32() })
+                while k < b && (marks[k / 64] >> (k & 63)) & 1 == 0 && alike(near[k], start, tol) { k += 1 }
+            }
+        }
+    }
+    Area { x: left, y: top, w: right + 1 - left, h: bottom + 1 - top }
+}

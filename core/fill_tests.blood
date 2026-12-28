@@ -1,0 +1,66 @@
+namespace paint
+
+priv const RED: u32 = 0xff0000ff
+priv const BLACK: u32 = 0xff000000
+
+/// The plain way, to compare with.
+priv fn slow_flood(mut p: Pix, x: u64, y: u64, c: u32, tol: u32) {
+    let first = p.at(x, y)
+    if first == c { return }
+    let seen: Vec<bool> = Vec.filled<bool>(p.w * p.h, false)
+    let todo: Vec<u64> = [y * p.w + x]
+    while (try todo.pop()).ok() is .Some(i) {
+        if seen[i] { continue }
+        let near = true
+        for s in [0u32, 8u32, 16u32, 24u32] { let a = ((p.px[i] >> s) & 255).to_i64(); let b = ((first >> s) & 255).to_i64(); if (a - b).abs() > tol.to_i64() { near = false } }
+        if !near { continue }
+        seen[i] = true
+        p.px[i] = c
+        if i % p.w > 0 { todo.push(i - 1) }
+        if i % p.w + 1 < p.w { todo.push(i + 1) }
+        if i >= p.w { todo.push(i - p.w) }
+        if i + p.w < p.w * p.h { todo.push(i + p.w) }
+    }
+}
+
+test "a fill stops at a line and not at a gap" {
+    let p = Pix.new(9, 9, WHITE)
+    for y in 0..9u64 { p.put(4, y, BLACK) }
+    let a = p.flood(0, 0, RED, 0)
+    assert a == Area { x: 0, y: 0, w: 4, h: 9 } && p.at(3, 8) == RED && p.at(4, 4) == BLACK && p.at(5, 0) == WHITE
+    p.put(4, 4, RED)
+    assert p.flood(0, 0, BLACK, 0).w == 5 && p.at(5, 4) == WHITE
+}
+
+test "corners do not join" {
+    let p = Pix.new(2, 2, WHITE)
+    p.put(1, 0, BLACK)
+    p.put(0, 1, BLACK)
+    assert p.flood(0, 0, RED, 0) == Area { x: 0, y: 0, w: 1, h: 1 } && p.at(1, 1) == WHITE
+}
+
+test "the same colour changes nothing" { let p = Pix.new(3, 3, RED); assert p.flood(1, 1, RED, 32).is_empty() && p.flood(9, 0, BLACK, 0).is_empty() }
+
+test "a fill that looks like what it replaces still ends" {
+    let p = Pix.new(200, 100, WHITE)
+    let a = p.flood(150, 50, 0xfffefefe, 32)
+    assert a == p.whole() && p.is_only(0xfffefefe)
+}
+
+test "it fills what the plain way fills" {
+    let r: u32 = 12345
+    for round in 0..12u64 {
+        let p = Pix.new(97, 61, 0)
+        for i in 0..p.px.len() {
+            r = r.wrapping_mul(1103515245).wrapping_add(12345)
+            let k = (r >> 16) % 7
+            p.px[i] = if k < 4 { WHITE } else if k < 6 { 0xffe8f0f8 } else { BLACK }
+        }
+        let q = p.clone()
+        let tol: u32 = if round % 2 == 0 { 0 } else { 32 }
+        let (x, y) = (r.to_u64() % 97, (r >> 8).to_u64() % 61)
+        let _ = p.flood(x, y, RED, tol)
+        slow_flood(mut q, x, y, RED, tol)
+        assert rows_equal(p.px, q.px)
+    }
+}
