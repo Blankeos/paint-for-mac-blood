@@ -6,6 +6,9 @@ pub fn quiet() -> ui.Style { ui.Style { font: type_of(0.0, REGULAR), bg: .Some(u
 /// A box at a place of its own.
 pub fn at_box(x: f32, y: f32) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } } }
 
+/// The nearest whole pixel of the screen, which keeps thin lines sharp when a point is one pixel.
+pub fn App.snap(a: App, v: f32) -> f32 { if a.px <= 0.0 { v } else { ((v.to_f64() * a.px + 0.5).floor() / a.px).to_f32() } }
+
 pub fn block(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c }) }
 pub fn round(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, r: f32, c: ui.Color, edge: ui.Color) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c, radius: r, border_w: 1.0, border_color: edge }) }
 /// Words whose line is `h` tall and starts at `x`, `y`.
@@ -32,7 +35,7 @@ pub fn spaced_mid(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, text: str, size: 
 /// An icon that was loaded beforehand.
 pub fn draw_icon(mut v: ui.View<Msg>, a: App, key: str, x: f32, y: f32, m: Mark, strength: f32) {
     let .Some(id) = a.art.find(m) else { return }
-    v.stack(key, at_box(x, y)) { mut v => v.image_styled("icon", ui.Size { w: m.side, h: m.side }, id, v.style(ui.Style { opacity: strength })) }
+    v.stack(key, at_box(a.snap(x), a.snap(y))) { mut v => v.image_styled("icon", ui.Size { w: m.side, h: m.side }, id, v.style(ui.Style { opacity: strength })) }
 }
 
 priv fn knobs_in(mut v: ui.View<Msg>, a: App) -> Vec<Knob> { a.knobs { t, s, f => v.measure_text(t, type_of(s, f)) } }
@@ -114,7 +117,7 @@ priv fn draw_marks(mut v: ui.View<Msg>, a: App) {
     if !a.art.sign.is_none() { v.stack("sign", at_box(6.0, 1.0)) { mut v => v.image("it", ui.Size { w: 30.0, h: 30.0 }, a.art.sign) } }
     draw_icon(mut v, a, "size", 10.0, a.h - FOOT + 7.5, Mark { icon: .Resize, side: 13.0, ink: l.dim, under: l.chrome }, 1.0)
     // How many layers there are.
-    v.stack("count", at_box(a.w - 38.0, 85.5)) { mut v =>
+    v.stack("count", at_box(a.w - 38.0, a.snap(85.5))) { mut v =>
         let n = "${a.c.doc.layers.len()}"
         let wide = (v.measure_text(n, type_of(8.5, BOLD)) + 6.0).max(14.0)
         v.stack("it", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style { bg: .Some(hue(l.accent)), radius: 7.0 }) }) { mut v => write_mid(mut v, wide / 2.0, 0.0, 14.0, n, 8.5, BOLD, hue(l.on_accent)) }
@@ -167,7 +170,12 @@ pub fn Knob.mark(k: Knob, l: Look, hot: bool) -> Option<Mark> {
 pub fn draw_knob(mut v: ui.View<Msg>, a: App, k: Knob) {
     let l: view Look = a.look
     let c = k.coat(l)
-    v.stack(k.key, at_box(k.x, k.y)) { mut v =>
+    // Its box and its icon each go to the nearest pixel by themselves, as in a browser.
+    let (x, y) = (a.snap(k.x), a.snap(k.y))
+    let (w, h) = (a.snap(k.x + k.w) - x, a.snap(k.y + k.h) - y)
+    // Words stay where they were.
+    let (aside, down) = (x + w / 2.0 - k.x - k.w / 2.0, y + h / 2.0 - k.y - k.h / 2.0)
+    v.stack(k.key, at_box(x, y)) { mut v =>
         let id = v.scope_id().child("press")
         let open = if k.tap is .Menu(m) { a.menu == .Some(m) } else { false }
         let hot = !k.off && v.is_hovered(id)
@@ -179,11 +187,11 @@ pub fn draw_knob(mut v: ui.View<Msg>, a: App, k: Knob) {
             bg: .Some(if clear { ui.Color.clear() } else { hue(if open { l.press } else { c.ground }) }), hover_bg: .Some(if k.off { ui.Color.clear() } else { hue(if open { l.press } else { c.hot }) }), pressed_bg: .Some(if k.off { ui.Color.clear() } else { hue(if open { l.press } else { c.held }) })
             color: .Some(hue(ink)), hover_color: .Some(hue(if k.off { ink } else { c.hot_ink })), pressed_color: .Some(hue(if k.off { ink } else { c.hot_ink })), radius: if k.wear == .Joined { 0.0 } else { 4.0 }
             border_w: if c.edge.is_some() { 1.0 } else { 0.0 }, border: .Some(if c.edge.is_some() { hue(edge) } else { ui.Color.clear() })
-            font, pad: ui.Insets { left: k.pad ?? 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+            font, pad: ui.Insets { left: if k.pad is .Some(p) { k.x + p - x } else { (0.0 - aside * 2.0).max(0.0) }, top: (0.0 - down * 2.0).max(0.0), right: if k.pad.is_some() { 0.0 } else { (aside * 2.0).max(0.0) }, bottom: (down * 2.0).max(0.0) }
         })
-        v.button_box("press", if k.label.len() > 0 { k.label } else { k.tip }, .Fixed { pt: k.w }, .Fixed { pt: k.h }, style, if k.off { .None } else { .Tap(k.tap) })
+        v.button_box("press", if k.label.len() > 0 { k.label } else { k.tip }, .Fixed { pt: w }, .Fixed { pt: h }, style, if k.off { .None } else { .Tap(k.tap) })
         if k.tap is .Menu(m) { if a.menu.is_some() && a.menu != .Some(m) { v.on_input { move e => if e.kind is .Move { .Send(.Tap(.MenuOver(m))) } else { .Pass } } } }
-        if k.mark(l, hot) is .Some(m) { draw_icon(mut v, a, "icon", k.icon_x ?? (k.w - k.side) / 2.0, (k.h - k.side) / 2.0, m, 1.0) }
+        if k.mark(l, hot) is .Some(m) { draw_icon(mut v, a, "icon", k.x + (k.icon_x ?? (k.w - k.side) / 2.0) - x, k.y + (k.h - k.side) / 2.0 - y, m, 1.0) }
     }
 }
 
@@ -200,7 +208,7 @@ priv fn draw_colours(mut v: ui.View<Msg>, a: App) {
     // The two colours in use, the second under the first.
     let wells: [(str, f32, f32, u32, bool, str); 2] = [("second", 543.0, 99.5, a.prefs.second, true, "Color 2"), ("first", 535.0, 78.5, a.prefs.color, false, "Color 1")]
     for (key, x, y, c, second, name) in wells {
-        v.stack(key, at_box(x, y)) { mut v =>
+        v.stack(key, at_box(a.snap(x), a.snap(y))) { mut v =>
             v.stack("it", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 } }) { mut v =>
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 30.0, 30.0), fill: hue(l.panel), radius: 15.0 })
                 round(mut v, 2.0, 2.0, 26.0, 26.0, 13.0, hue(c), rim(l, c, l.well_ring))
@@ -211,7 +219,7 @@ priv fn draw_colours(mut v: ui.View<Msg>, a: App) {
     for i in 0..PALETTE.len() {
         let (name, c) = PALETTE[i]
         let (x, y) = (582.0 + (i % 10).to_f32() * 20.0, 82.5 + (i / 10).to_f32() * 20.0)
-        v.stack_at("swatch", i, at_box(x, y)) { mut v =>
+        v.stack_at("swatch", i, at_box(a.snap(x), a.snap(y))) { mut v =>
             v.stack("it", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
                 let id = v.scope_id().child("room").child("press")
                 let (one, two) = (a.prefs.color == c, a.prefs.second == c)
@@ -228,7 +236,7 @@ priv fn draw_colours(mut v: ui.View<Msg>, a: App) {
         }
     }
     if !a.art.wheel.is_none() {
-        v.stack("wheel", at_box(798.0, 91.5)) { mut v =>
+        v.stack("wheel", at_box(798.0, a.snap(91.5))) { mut v =>
             v.image("it", ui.Size { w: 26.0, h: 26.0 }, a.art.wheel)
             v.button_box("press", "Edit colors", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, v.style(quiet()), .Tap(.Mix { second: false }))
         }
@@ -241,11 +249,11 @@ priv fn draw_colours(mut v: ui.View<Msg>, a: App) {
 priv fn slider(mut v: ui.View<Msg>, a: App, key: str, which: Slide, x: f32, y: f32, w: f32, at: f32) {
     let l: view Look = a.look
     let held = a.held == .Some(which)
-    v.stack(key, at_box(x, y)) { mut v =>
+    v.stack(key, at_box(a.snap(x), a.snap(y))) { mut v =>
         v.stack("track", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 18.0 } }) { mut v =>
-            let mid = 7.0 + (w - 14.0) * at
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.5, w, 3.0), fill: hue(l.line), radius: 1.5 })
-            if which == .Layer { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.5, mid, 3.0), fill: hue(l.accent), radius: 1.5 }) }
+            let mid = a.snap(7.0 + (w - 14.0) * at)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, a.snap(7.5), w, 3.0), fill: hue(l.line), radius: 1.5 })
+            if which == .Layer { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, a.snap(7.5), mid, 3.0), fill: hue(l.accent), radius: 1.5 }) }
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 8.0, 1.0, 16.0, 16.0), fill: hue(l.panel), radius: 8.0, border_w: 1.0, border_color: hue(l.accent) })
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 5.0, 4.0, 10.0, 10.0), fill: hue(l.accent), radius: 5.0 })
             v.rect("hand", ui.Box { w: .Fill, h: .Fill })
@@ -399,7 +407,7 @@ priv fn draw_menu(mut v: ui.View<Msg>, a: App, m: u64) {
     // Anything else that is pressed only closes the menu, like a press on the canvas.
     let x = [8.0f32, 46.95, 88.06][m]
     v.stack("menu", at_box(x, 62.0)) { mut v =>
-        let panel = v.style(ui.Style { bg: .Some(hue(l.panel)), border_w: 1.0, border: .Some(hue(l.edge)), radius: 7.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: if l.dark { 0.5 } else { 0.16 }, overlay: true, blocks_input: false })
+        let panel = v.style(ui.Style { bg: .Some(hue(l.panel)), border_w: 1.0, border: .Some(hue(l.edge)), radius: 7.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: if l.dark { 0.78 } else { 0.32 }, overlay: true, blocks_input: false })
         v.stack("box", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fixed { pt: tall }, style: panel }) { mut v =>
             v.col("lines", ui.Box { pad: ui.Insets { left: 5.0, top: 5.0, right: 5.0, bottom: 5.0 } }) { mut v =>
                 for i in 0..lines.len() {
