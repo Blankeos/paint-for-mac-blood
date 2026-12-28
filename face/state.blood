@@ -2,7 +2,12 @@
 namespace paint
 
 /// The window around the picture, in points.
-pub const HEAD: f32 = 202.0
+pub const HEAD: f32 = 176.0
+/// How tall the row at the top is. The window's own buttons sit in the middle of it.
+pub const TOP: f32 = 40.0
+/// Where things start next to the window's buttons, and how far the menus and quick buttons reach from there.
+pub const LIGHTS: f32 = 84.0
+pub const MENUS: f32 = 230.38
 pub const FOOT: f32 = 28.0
 pub const SIDE: f32 = 236.0
 
@@ -120,6 +125,8 @@ pub struct App {
     png_asked: bool = false
     art: Art
     w: f32 = 1220.0
+    /// In full screen the window has no buttons.
+    full: bool = false
     h: f32 = 820.0
     /// Pixels of the screen for each point.
     px: f64 = 2.0
@@ -165,6 +172,17 @@ pub fn App.tell(mut a: App, text: str, tone: Tone) { a.toast = Toast { text: tex
 
 /// A dialog lies over everything.
 pub fn App.covered(a: App) -> bool { a.sheet != .None }
+
+pub fn App.left(a: App) -> f32 { if a.full { 8.0 } else { LIGHTS } }
+
+/// The two parts of the top row that can be pressed, from left to right. The rest moves the window.
+pub fn App.pressed_in_top(a: App) -> ((f32, f32), (f32, f32)) {
+    if a.menu.is_some() { return ((0.0, a.w), (0.0, 0.0)) }
+    // Only the list of shortcuts may reach this high.
+    if a.sheet == .Keys { return ((a.w / 2.0 - 330.0, a.w / 2.0 + 330.0), (0.0, 0.0)) }
+    if a.covered() { return ((0.0, 0.0), (0.0, 0.0)) }
+    ((a.left(), a.left() + MENUS), (a.w - 38.0, a.w - 10.0))
+}
 
 pub fn App.stage(a: App) -> ui.Rect { ui.Rect.new(0.0, HEAD, (a.w - if a.prefs.layers { SIDE } else { 0.0 }).max(1.0), (a.h - HEAD - FOOT).max(1.0)) }
 

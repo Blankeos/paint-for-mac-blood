@@ -11,7 +11,7 @@ def shot(name):
 
 
 def swatch(i):
-    out.append(f"click {594 + 20 * (i % 10)},{94 + 20 * (i // 10)}")
+    out.append(f"click {594 + 20 * (i % 10)},{68 + 20 * (i // 10)}")
 
 
 def drag(*points):
@@ -19,7 +19,7 @@ def drag(*points):
 
 
 def away():
-    out.append("move 1100,20")
+    out.append("move 1000,20")
 
 
 shot("start")
@@ -44,19 +44,19 @@ out.append("type v")
 drag((320, 280), (520, 400))
 away()
 shot("select")
-out += ["click 1100,390", "type v"]
+out += ["click 1100,364", "type v"]
 drag((240, 280), (520, 400))
 out += ["down 380,256", "move 440,276"]
 shot("rotate")
-out += ["up 440,276", "key enter", "double 1120,268"]
+out += ["up 440,276", "key enter", "double 1120,242"]
 away()
 shot("rename")
 out += ["key esc", "type t", "click 420,470", "type Hello\\nPaint"]
 away()
 shot("text")
 out.append("key esc")
-for i, (name, x) in enumerate([("file", 26), ("edit", 66), ("view", 110)]):
-    out.append(f"click {x},48")
+for i, (name, x) in enumerate([("file", 102), ("edit", 142), ("view", 186)]):
+    out.append(f"click {x},20")
     away()
     shot(f"menu-{name}")
     out.append("key esc")
@@ -64,7 +64,7 @@ out.append("key cmd+n")
 shot("new")
 out += ["key cmd+a", "type 9"]
 shot("new-error")
-out += ["key esc", "click 124,118"]
+out += ["key esc", "click 124,92"]
 away()
 shot("resize")
 out += ["key esc", "type ?"]

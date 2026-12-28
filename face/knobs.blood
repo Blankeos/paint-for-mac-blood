@@ -93,33 +93,34 @@ pub fn App.knobs(a: App, wide: |str, f32, u8| -> f32) -> Vec<Knob> {
     let has = a.c.has_selection()
     let it = if has { "selection" } else { "image" }
     let w = a.w
-    // The title and the menus.
-    out.push(Knob { key: "shade", x: w - 38.0, y: 2.0, w: 28.0, h: 28.0, icon: .Some(if l.dark { .Sun } else { .Moon }), side: 17.0, wear: .Chrome, tip: "Switch to ${if l.dark { "light" } else { "dark" }} mode (Shift+D)", tap: .Do(.Shade) })
-    out.push(Knob { key: "menu-0", x: 8.0, y: 35.5, w: 37.95, h: 26.0, label: "File", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(0) })
-    out.push(Knob { key: "menu-1", x: 46.95, y: 35.5, w: 40.11, h: 26.0, label: "Edit", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(1) })
-    out.push(Knob { key: "menu-2", x: 88.06, y: 35.5, w: 45.31, h: 26.0, label: "View", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(2) })
-    out.push(Knob { key: "export", x: 152.38, y: 34.5, w: 28.0, h: 28.0, icon: .Some(.Download), wear: .Chrome, tip: "Export PNG (⌘S)", tap: .Do(.Export) })
-    out.push(Knob { key: "undo", x: 181.38, y: 34.5, w: 28.0, h: 28.0, icon: .Some(.Undo), wear: .Chrome, off: !a.c.doc.history.can_undo(), dim: 0.35, tip: "Undo (⌘Z)", tap: .Do(.Undo) })
-    out.push(Knob { key: "redo", x: 210.38, y: 34.5, w: 28.0, h: 28.0, icon: .Some(.Redo), wear: .Chrome, off: !a.c.doc.history.can_redo(), dim: 0.35, tip: "Redo (⌘Shift+Z)", tap: .Do(.Redo) })
+    // The top row.
+    let at = a.left()
+    out.push(Knob { key: "shade", x: w - 38.0, y: 6.0, w: 28.0, h: 28.0, icon: .Some(if l.dark { .Sun } else { .Moon }), side: 17.0, wear: .Chrome, tip: "Switch to ${if l.dark { "light" } else { "dark" }} mode (Shift+D)", tap: .Do(.Shade) })
+    out.push(Knob { key: "menu-0", x: at + 0.0, y: 7.0, w: 37.95, h: 26.0, label: "File", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(0) })
+    out.push(Knob { key: "menu-1", x: at + 38.95, y: 7.0, w: 40.11, h: 26.0, label: "Edit", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(1) })
+    out.push(Knob { key: "menu-2", x: at + 80.06, y: 7.0, w: 45.31, h: 26.0, label: "View", ink: .Some(l.ink), wear: .Chrome, tap: .Menu(2) })
+    out.push(Knob { key: "export", x: at + 144.38, y: 6.0, w: 28.0, h: 28.0, icon: .Some(.Download), wear: .Chrome, tip: "Export PNG (⌘S)", tap: .Do(.Export) })
+    out.push(Knob { key: "undo", x: at + 173.38, y: 6.0, w: 28.0, h: 28.0, icon: .Some(.Undo), wear: .Chrome, off: !a.c.doc.history.can_undo(), dim: 0.35, tip: "Undo (⌘Z)", tap: .Do(.Undo) })
+    out.push(Knob { key: "redo", x: at + 202.38, y: 6.0, w: 28.0, h: 28.0, icon: .Some(.Redo), wear: .Chrome, off: !a.c.doc.history.can_redo(), dim: 0.35, tip: "Redo (⌘Shift+Z)", tap: .Do(.Redo) })
     // The ribbon.
-    out.push(Knob { key: "paste", x: 25.0, y: 84.5, w: 40.0, h: 40.0, icon: .Some(.Clipboard), side: 22.0, wear: .Big, tip: "Paste image", tap: .Do(.Paste) })
-    out.push(Knob { side: 16.0, ..icon_knob("copy", 68.0, 77.5, .Copy, .Copy, "Copy ${it}") })
-    out.push(Knob { side: 16.0, ..icon_knob("cut", 68.0, 105.5, .Cut, .Cut, "Cut selection") })
-    out.push(icon_knob("new", 111.0, 77.5, .New, .New, "New canvas"))
-    out.push(icon_knob("open", 139.0, 77.5, .Folder, .Open, "Open image"))
-    out.push(icon_knob("resize", 111.0, 105.5, .Resize, .Resize, "Resize canvas"))
-    out.push(icon_knob("clear", 139.0, 105.5, .Trash, .ClearLayer, "Clear active layer"))
-    let places: [(Tool, f32, f32); 9] = [(.Pencil, 182.0, 77.5), (.Fill, 210.0, 77.5), (.Text, 238.0, 77.5), (.Eraser, 182.0, 105.5), (.Eyedropper, 210.0, 105.5), (.Hand, 238.0, 105.5), (.Line, 336.0, 91.5), (.Rect, 364.0, 91.5), (.Ellipse, 392.0, 91.5)]
+    out.push(Knob { key: "paste", x: 25.0, y: 58.5, w: 40.0, h: 40.0, icon: .Some(.Clipboard), side: 22.0, wear: .Big, tip: "Paste image", tap: .Do(.Paste) })
+    out.push(Knob { side: 16.0, ..icon_knob("copy", 68.0, 51.5, .Copy, .Copy, "Copy ${it}") })
+    out.push(Knob { side: 16.0, ..icon_knob("cut", 68.0, 79.5, .Cut, .Cut, "Cut selection") })
+    out.push(icon_knob("new", 111.0, 51.5, .New, .New, "New canvas"))
+    out.push(icon_knob("open", 139.0, 51.5, .Folder, .Open, "Open image"))
+    out.push(icon_knob("resize", 111.0, 79.5, .Resize, .Resize, "Resize canvas"))
+    out.push(icon_knob("clear", 139.0, 79.5, .Trash, .ClearLayer, "Clear active layer"))
+    let places: [(Tool, f32, f32); 9] = [(.Pencil, 182.0, 51.5), (.Fill, 210.0, 51.5), (.Text, 238.0, 51.5), (.Eraser, 182.0, 79.5), (.Eyedropper, 210.0, 79.5), (.Hand, 238.0, 79.5), (.Line, 336.0, 65.5), (.Rect, 364.0, 65.5), (.Ellipse, 392.0, 65.5)]
     for (t, x, y) in places { let f = t.facts(); out.push(Knob { key: "tool-${std.text.ascii_lower_str(f.label)}", x, y, w: 26.0, h: 26.0, icon: .Some(t.icon()), on: a.c.tool == t, tip: "${f.label} (${f.key})", tap: .Pick(t) }) }
-    out.push(Knob { key: "tool-brush", x: 281.0, y: 83.5, w: 38.0, h: 42.0, icon: .Some(.Brush), side: 22.0, wear: .Big, on: a.c.tool == .Brush, tip: "Brush (B)", tap: .Pick(.Brush) })
-    out.push(icon_knob("left", 435.0, 77.5, .RotateCcw, .Left, "Rotate ${it} left (90°)"))
-    out.push(icon_knob("right", 463.0, 77.5, .RotateCw, .Right, "Rotate ${it} right (90°)"))
-    out.push(icon_knob("across", 491.0, 77.5, .FlipHorizontal, .Across, "Flip ${it} horizontally"))
-    out.push(icon_knob("down", 435.0, 105.5, .FlipVertical, .Down, "Flip ${it} vertically"))
-    out.push(Knob { off: !has, ..icon_knob("crop", 463.0, 105.5, .Crop, .Crop, if has { "Crop to selection (⌘⇧X)" } else { "Crop to selection — select an area first" }) })
-    out.push(Knob { on: a.c.lifted.is_some(), ..icon_knob("free", 491.0, 105.5, .Move, .Free, "Free transform selection or active layer (Shift+T) — drag handles to rotate/scale") })
-    out.push(Knob { key: "swap", x: 559.0, y: 112.5, w: 17.0, h: 17.0, icon: .Some(.Swap), side: 15.0, ink: .Some(l.dim), tip: "Swap Color 1 and Color 2 (X)", tap: .Do(.Swap) })
-    out.push(Knob { key: "layers", x: w - 65.0, y: 84.5, w: 40.0, h: 40.0, icon: .Some(.Layers), side: 22.0, wear: .Big, on: a.prefs.layers, tip: "Show or hide Layers", tap: .Do(.Layers) })
+    out.push(Knob { key: "tool-brush", x: 281.0, y: 57.5, w: 38.0, h: 42.0, icon: .Some(.Brush), side: 22.0, wear: .Big, on: a.c.tool == .Brush, tip: "Brush (B)", tap: .Pick(.Brush) })
+    out.push(icon_knob("left", 435.0, 51.5, .RotateCcw, .Left, "Rotate ${it} left (90°)"))
+    out.push(icon_knob("right", 463.0, 51.5, .RotateCw, .Right, "Rotate ${it} right (90°)"))
+    out.push(icon_knob("across", 491.0, 51.5, .FlipHorizontal, .Across, "Flip ${it} horizontally"))
+    out.push(icon_knob("down", 435.0, 79.5, .FlipVertical, .Down, "Flip ${it} vertically"))
+    out.push(Knob { off: !has, ..icon_knob("crop", 463.0, 79.5, .Crop, .Crop, if has { "Crop to selection (⌘⇧X)" } else { "Crop to selection — select an area first" }) })
+    out.push(Knob { on: a.c.lifted.is_some(), ..icon_knob("free", 491.0, 79.5, .Move, .Free, "Free transform selection or active layer (Shift+T) — drag handles to rotate/scale") })
+    out.push(Knob { key: "swap", x: 559.0, y: 86.5, w: 17.0, h: 17.0, icon: .Some(.Swap), side: 15.0, ink: .Some(l.dim), tip: "Swap Color 1 and Color 2 (X)", tap: .Do(.Swap) })
+    out.push(Knob { key: "layers", x: w - 65.0, y: 58.5, w: 40.0, h: 40.0, icon: .Some(.Layers), side: 22.0, wear: .Big, on: a.prefs.layers, tip: "Show or hide Layers", tap: .Do(.Layers) })
     a.option_knobs(mut out, wide)
     // The line at the bottom.
     let y = a.h - 26.0
@@ -158,28 +159,28 @@ priv fn App.option_knobs(a: App, mut out: Vec<Knob>, wide: |str, f32, u8| -> f32
         for q in QUICK {
             if q < f.least || q > f.most { continue }
             let on = a.size() == q
-            out.push(Knob { key: "size-${q.to_u64()}", x, y: 167.0, w: 24.0, h: 22.0, label: "${q.to_u64()}", size: 10.5, on, tip: "${q.to_u64()} px", tap: .Size(q) })
+            out.push(Knob { key: "size-${q.to_u64()}", x, y: 141.0, w: 24.0, h: 22.0, label: "${q.to_u64()}", size: 10.5, on, tip: "${q.to_u64()} px", tap: .Size(q) })
             x += 26.0
         }
         x += 8.0
     }
     if a.c.tool is .Rect | .Ellipse {
-        out.push(Knob { key: "outline", x: x + 1.0, y: 167.0, w: 65.94, h: 22.0, label: "Outline", size: 10.5, pad: .Some(24.0), wear: .Joined, on: !a.c.filled, tap: .Filled(false) })
-        out.push(Knob { key: "filled", x: x + 67.94, y: 167.0, w: 56.44, h: 22.0, label: "Filled", size: 10.5, pad: .Some(24.0), wear: .Joined, on: a.c.filled, tap: .Filled(true) })
+        out.push(Knob { key: "outline", x: x + 1.0, y: 141.0, w: 65.94, h: 22.0, label: "Outline", size: 10.5, pad: .Some(24.0), wear: .Joined, on: !a.c.filled, tap: .Filled(false) })
+        out.push(Knob { key: "filled", x: x + 67.94, y: 141.0, w: 56.44, h: 22.0, label: "Filled", size: 10.5, pad: .Some(24.0), wear: .Joined, on: a.c.filled, tap: .Filled(true) })
     }
     if a.c.tool == .Text {
         let s: view TextStyle = a.letters
-        out.push(Knob { key: "sans", x: x + 1.0, y: 167.0, w: 38.48, h: 22.0, label: "Sans", size: 10.5, face: ui.FACE_REGULAR, wear: .Joined, on: s.face == .Sans, tap: .Letters(.Sans) })
-        out.push(Knob { key: "serif", x: x + 40.48, y: 167.0, w: 35.38, h: 22.0, label: "Serif", size: 10.5, face: SERIF, wear: .Joined, on: s.face == .Serif, tap: .Letters(.Serif) })
-        out.push(Knob { key: "mono", x: x + 76.86, y: 167.0, w: 39.97, h: 22.0, label: "Mono", size: 10.5, face: MONO, wear: .Joined, on: s.face == .Mono, tap: .Letters(.Mono) })
-        out.push(Knob { key: "bold", x: x + 126.83, y: 167.0, w: 48.61, h: 22.0, label: "Bold", size: 10.5, pad: .Some(19.7), wear: .Joined, on: s.bold, tap: .Bold })
-        out.push(Knob { key: "italic", x: x + 176.44, y: 167.0, w: 47.5, h: 22.0, label: "Italic", size: 10.5, pad: .Some(17.86), wear: .Joined, on: s.italic, tap: .Italic })
+        out.push(Knob { key: "sans", x: x + 1.0, y: 141.0, w: 38.48, h: 22.0, label: "Sans", size: 10.5, face: ui.FACE_REGULAR, wear: .Joined, on: s.face == .Sans, tap: .Letters(.Sans) })
+        out.push(Knob { key: "serif", x: x + 40.48, y: 141.0, w: 35.38, h: 22.0, label: "Serif", size: 10.5, face: SERIF, wear: .Joined, on: s.face == .Serif, tap: .Letters(.Serif) })
+        out.push(Knob { key: "mono", x: x + 76.86, y: 141.0, w: 39.97, h: 22.0, label: "Mono", size: 10.5, face: MONO, wear: .Joined, on: s.face == .Mono, tap: .Letters(.Mono) })
+        out.push(Knob { key: "bold", x: x + 126.83, y: 141.0, w: 48.61, h: 22.0, label: "Bold", size: 10.5, pad: .Some(19.7), wear: .Joined, on: s.bold, tap: .Bold })
+        out.push(Knob { key: "italic", x: x + 176.44, y: 141.0, w: 47.5, h: 22.0, label: "Italic", size: 10.5, pad: .Some(17.86), wear: .Joined, on: s.italic, tap: .Italic })
     }
     if a.c.tool == .Select {
         let has = a.c.has_selection()
         let x = b.label
-        out.push(Knob { key: "all", x, y: 166.5, w: 72.03, h: 23.0, label: "Select all", size: 10.5, wear: .Soft, tap: .Do(.SelectAll) })
-        out.push(Knob { key: "clear-area", x: x + 76.03, y: 166.5, w: 72.03, h: 23.0, label: "Clear area", size: 10.5, wear: .Soft, off: !has, ink: .Some(l.ink), dim: 1.0, tap: .Do(.ClearPicked) })
+        out.push(Knob { key: "all", x, y: 140.5, w: 72.03, h: 23.0, label: "Select all", size: 10.5, wear: .Soft, tap: .Do(.SelectAll) })
+        out.push(Knob { key: "clear-area", x: x + 76.03, y: 140.5, w: 72.03, h: 23.0, label: "Clear area", size: 10.5, wear: .Soft, off: !has, ink: .Some(l.ink), dim: 1.0, tap: .Do(.ClearPicked) })
         let more: [(str, Icon, Act, str); 6] = [
             ("turn-left", .RotateCcw, .Left, "Rotate left 90° (selection or image)"), ("turn-right", .RotateCw, .Right, "Rotate right 90° (selection or image)")
             ("flip-across", .FlipHorizontal, .Across, "Flip horizontally (selection or image)"), ("flip-down", .FlipVertical, .Down, "Flip vertically (selection or image)")
@@ -187,7 +188,7 @@ priv fn App.option_knobs(a: App, mut out: Vec<Knob>, wide: |str, f32, u8| -> f32
         ]
         let at = x + 158.06
         for (key, icon, act, tip) in more {
-            out.push(Knob { key: key.clone(), x: at, y: 166.5, w: 17.0, h: 23.0, icon: .Some(icon), side: 15.0, wear: .Soft, off: act == .Crop && !has, ink: .Some(l.ink), dim: 0.45, tip: tip.clone(), tap: .Do(act) })
+            out.push(Knob { key: key.clone(), x: at, y: 140.5, w: 17.0, h: 23.0, icon: .Some(icon), side: 15.0, wear: .Soft, off: act == .Crop && !has, ink: .Some(l.ink), dim: 0.45, tip: tip.clone(), tap: .Do(act) })
             at += 21.0
         }
     }
@@ -198,7 +199,7 @@ pub fn App.layer_knobs(a: App) -> Vec<Knob> {
     let out: Vec<Knob> = []
     let x = a.w - SIDE
     let (i, n) = (a.c.doc.at(), a.c.doc.layers.len())
-    out.push(Knob { key: "layers-close", x: x + 204.0, y: 209.5, w: 24.0, h: 24.0, icon: .Some(.Close), side: 14.0, tip: "Close layers panel", tap: .Do(.Layers) })
+    out.push(Knob { key: "layers-close", x: x + 204.0, y: 183.5, w: 24.0, h: 24.0, icon: .Some(.Close), side: 14.0, tip: "Close layers panel", tap: .Do(.Layers) })
     let y = a.h - 62.0
     let all: [(str, Icon, Act, str, bool); 6] = [
         ("layer-add", .Plus, .AddLayer, "Add layer", false), ("layer-copy", .Copy, .CopyLayer, "Duplicate layer", false), ("layer-merge", .Merge, .MergeLayer, "Merge down", i == 0)

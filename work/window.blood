@@ -96,11 +96,11 @@ pub fn App.hints(a: App, wide: |str, f32, u8| -> f32) -> Vec<Hint> {
     let say = [a.knobs(wide), if a.prefs.layers { a.layer_knobs() } else { [] }]
     for list in say { for k in list { if k.tip.len() > 0 { out.push(Hint { at: ui.Rect.new(k.x, k.y, k.w, k.h), text: k.tip.clone() }) } } }
     let f = a.c.tool.facts()
-    out.push(Hint { at: ui.Rect.new(17.0, 166.0, a.bar(wide).head, 24.0), text: "${a.c.tool.about()} Shortcut: ${f.key}" })
-    out.push(Hint { at: ui.Rect.new(537.0, 80.5, 26.0, 26.0), text: "Color 1: ${loud(a.prefs.color)} — left-click a swatch or draw with it" })
-    out.push(Hint { at: ui.Rect.new(545.0, 106.5, 14.0, 21.0), text: "Color 2: ${loud(a.prefs.second)} — right-click a swatch or right-drag on the canvas" })
-    for i in 0..PALETTE.len() { let (n, c) = PALETTE[i]; out.push(Hint { at: ui.Rect.new(586.0 + (i % 10).to_f32() * 20.0, 86.5 + (i / 10).to_f32() * 20.0, 16.0, 16.0), text: "${n} · ${loud(c)} — click for Color 1, right-click for Color 2" }) }
-    out.push(Hint { at: ui.Rect.new(798.0, 91.5, 26.0, 26.0), text: "Edit Color 1" })
+    out.push(Hint { at: ui.Rect.new(17.0, 140.0, a.bar(wide).head, 24.0), text: "${a.c.tool.about()} Shortcut: ${f.key}" })
+    out.push(Hint { at: ui.Rect.new(537.0, 54.5, 26.0, 26.0), text: "Color 1: ${loud(a.prefs.color)} — left-click a swatch or draw with it" })
+    out.push(Hint { at: ui.Rect.new(545.0, 80.5, 14.0, 21.0), text: "Color 2: ${loud(a.prefs.second)} — right-click a swatch or right-drag on the canvas" })
+    for i in 0..PALETTE.len() { let (n, c) = PALETTE[i]; out.push(Hint { at: ui.Rect.new(586.0 + (i % 10).to_f32() * 20.0, 60.5 + (i / 10).to_f32() * 20.0, 16.0, 16.0), text: "${n} · ${loud(c)} — click for Color 1, right-click for Color 2" }) }
+    out.push(Hint { at: ui.Rect.new(798.0, 65.5, 26.0, 26.0), text: "Edit Color 1" })
     if a.prefs.layers {
         let n = a.c.doc.layers.len()
         for r in 0..n {
@@ -135,7 +135,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
     if !watching { Shell.early() }
     let _ = Shell.fonts()
     let theme: ui.tokens.Theme = if a.look.dark { .Dark } else { .Light }
-    let sh = if watching { ui.Window.open(start.w, start.h, a.title(), theme, ui.SurfaceMode.Headless {}) } else { ui.Window.open(start.w, start.h, a.title(), theme, ui.SurfaceMode.Standard { min_w_pt: 960.0, min_h_pt: 640.0 }) }
+    let sh = if watching { ui.Window.open(start.w, start.h, a.title(), theme, ui.SurfaceMode.Headless {}) } else { ui.Window.open(start.w, start.h, a.title(), theme, ui.SurfaceMode.Standard { min_w_pt: 960.0, min_h_pt: 640.0, unified_toolbar: true }) }
     if !sh.is_open() { return 2 }
     defer sh.close()
     let faces: [(u8, str, u8); 7] = [(REGULAR, "Selawik", 0), (HALF, "Selawik", 2), (BOLD, "Selawik", 3), (KEYS, "Courier New", 0), (SERIF, "Iowan Old Style", 0), (MONO, "Menlo", 0), (SERIF_ITALIC, "Georgia-BoldItalic", 3)]
@@ -192,6 +192,8 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
             if menu_act(Shell.menu_take()) is .Some(x) { if !a.covered() { a.act(x); a.listen(); touched = true } }
             let spread = Shell.pinch(0)
             if spread != 1.0 && !a.covered() { a.c.zoom_at(a.c.zoom * spread, Shell.pinch(1), Shell.pinch(2) - HEAD.to_f64()); touched = true }
+            let full = Shell.full() != 0
+            if full != a.full { a.full = full; touched = true }
             let over = Shell.hovering() != 0 && !a.covered()
             if over != a.over { a.over = over; touched = true }
             let path = take_drop()
@@ -247,6 +249,8 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
         }
         if !watching && touched {
             Shell.pointer(a.pointer_number())
+            let (p, q) = a.pressed_in_top()
+            Shell.top(TOP.to_f64(), p.0.to_f64(), p.1.to_f64(), q.0.to_f64(), q.1.to_f64())
             let _ = sh.set_cursor(if a.c.pointer.is_some() && !a.covered() || scene.hovered().is_none() { .Default } else if scene.hovered() == sheet_id("wide") || scene.hovered() == sheet_id("tall") { .Text } else { .Pointer })
             let next = a.hints { t, s, f => sh.measure_text(t, s, f, "") }
             if !same_hints(next, hints) { hints = next; Shell.hints_clear(); for x in hints { Shell.hint(x.at.x.to_f64(), x.at.y.to_f64(), x.at.w.to_f64(), x.at.h.to_f64(), x.text) } }
