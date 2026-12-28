@@ -43,7 +43,7 @@ pub fn Play.step(mut p: Play, s: Start, mut a: App, mut sh: ui.Window, mut scene
         let (x, y) = p.at
         match p.how {
             "wheel" => scene.input(mut a, .Wheel { x, y, dy: p.by.1, dx: p.by.0, precise: true })
-            "zoom" => { let k = if p.glide % 60 < 30 { 1.03 } else { 1.0 / 1.03 }; a.c.zoom_at(a.c.zoom * k, x.to_f64(), y.to_f64() - HEAD.to_f64()) }
+            "zoom" => { let k = if p.times.len() % 60 < 30 { 1.03 } else { 1.0 / 1.03 }; a.c.zoom_at(a.c.zoom * k, x.to_f64(), y.to_f64() - HEAD.to_f64()) }
             "undo" => if p.glide % 2 == 1 { a.act(.Undo) } else { a.act(.Redo) }
             "rotate" => a.act(.Right)
             "flip" => a.act(.Across)
