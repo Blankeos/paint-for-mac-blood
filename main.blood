@@ -26,17 +26,23 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Cloc
     if start.watch.len() > 0 && start.home.len() == 0 { std.sys.Stdio.eprintln("--watch needs --home, so that it never touches your own settings"); return 1 }
     if start.home.len() > 0 { try { std.sys.Fs.make_dir_all(start.home)? } catch { std.sys.IoError { .. } => () } }
     let jobs = std.sync.Channel.unbounded<Job>()
+    // Files are written by a second helper, so that a save never waits for the first.
+    let saves = std.sync.Channel.unbounded<Job>()
     let out = std.sync.Channel.unbounded<Note>()
     let code: u8 = 0
     provide { std.tasks.PoolTasks } {
         scope {
             let hand = fork { provide { Pictures } { helper(jobs, out) } }
-            code = provide { ui.WindowHost, ui.MacUnsafeHost, Shell, Pictures, Letters } { window_loop(start, jobs, out) }
+            let pen = fork { provide { Pictures } { helper(saves, out) } }
+            code = provide { ui.WindowHost, ui.MacUnsafeHost, Shell, Pictures, Letters } { window_loop(start, jobs, saves, out) }
             jobs.close()
+            saves.close()
             hand.join_ok()
+            pen.join_ok()
         }
     }
     jobs.release()
+    saves.release()
     out.release()
     if code != 0 { std.sys.Stdio.eprintln("paint: this Mac could not open a window (${code})") }
     code

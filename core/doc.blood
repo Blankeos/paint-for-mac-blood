@@ -21,6 +21,8 @@ pub struct Doc {
     /// All layers in one, only kept while more than one of them shows.
     flat: Pix = Pix { w: 0, h: 0, px: [] }
     flat_old: Area = Area {}
+    /// Goes up with every change that shows, also inside a stroke that is no step yet.
+    changes: u64 = 0
 }
 
 pub fn Doc.new(w: u64, h: u64, white: bool, name: str) -> Doc { Doc.of(Pix.new(w, h, if white { WHITE } else { CLEAR }), white, name) }
@@ -52,7 +54,7 @@ pub fn Doc.touch(mut d: Doc, a: Area) {
 }
 
 /// Something looks different in `a`, though no pixels of a layer changed.
-pub fn Doc.spoil(mut d: Doc, a: Area) { d.damage = d.damage.join(a); d.flat_old = d.flat_old.join(a) }
+pub fn Doc.spoil(mut d: Doc, a: Area) { d.damage = d.damage.join(a); d.flat_old = d.flat_old.join(a); d.changes += 1 }
 
 priv fn Doc.touch_all(mut d: Doc) { let a = d.whole(); for l in mut d.layers { l.touched = a }; d.spoil(a) }
 

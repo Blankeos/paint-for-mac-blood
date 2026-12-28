@@ -123,6 +123,11 @@ pub struct App {
     png: Option<u64> = .None
     png_era: u64 = 0
     png_asked: bool = false
+    /// The last PNG that was made, and which picture it is of.
+    made: Vec<u8> = []
+    made_of: Print = Print {}
+    /// How many files are being written.
+    saving: u64 = 0
     art: Art
     w: f32 = 1220.0
     /// In full screen the window has no buttons.
@@ -307,6 +312,14 @@ pub fn App.landed(mut a: App, move pix: Pix, name: str, scaled: bool) {
     a.png = .None
     a.tell("Opened ${w} × ${h} px${if scaled { " (scaled down to fit the canvas limits)" } else { "" }}.", .Good)
 }
+
+/// Which picture this is: the same again only when nothing changed.
+@derive(Copy, Eq) pub struct Print { era: u64 = 0, changes: u64 = 0 }
+
+pub fn App.print_of(a: App) -> Print { Print { era: a.c.era, changes: a.c.doc.changes } }
+
+/// The PNG of what a save would write, when that was made already.
+pub fn App.ready_png(a: App) -> Option<view Vec<u8>> { if a.made.len() > 0 && a.made_of == a.print_of() && a.c.lifted.is_none() { .Some(a.made) } else { .None } }
 
 /// The picture was written to a file.
 pub fn App.saved(mut a: App, name: str) { a.tell("Saved ${name} to disk.", .Good) }

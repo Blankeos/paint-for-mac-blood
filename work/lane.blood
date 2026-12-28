@@ -2,14 +2,16 @@
 namespace paint
 
 pub enum Job {
-    /// How large the picture is as a PNG.
-    Weigh { era: u64, pix: Pix }
+    /// Makes the PNG, to know how large it is. `of` says which picture it is.
+    Weigh { of: Print, pix: Pix }
     Save { path: str, pix: Pix }
+    /// The same for a PNG that was made before.
+    Write { path: str, png: Vec<u8> }
     Load { path: str }
 }
 
 pub enum Note {
-    Weighed { era: u64, bytes: u64 }
+    Weighed { of: Print, png: Vec<u8> }
     Saved { path: str, ok: bool }
     Loaded { path: str, pix: Pix, scaled: bool }
     Unread
@@ -18,8 +20,7 @@ pub enum Note {
 /// With `.png` at its end, unless it has it already.
 pub fn png_path(path: str) -> str { let p = path.trim().clone(); if std.text.ascii_lower_str(p).ends_with(".png") { p } else { "${p}.png" } }
 
-pub fn write_png(path: str, p: Pix) -> bool needs { std.sys.Fs } {
-    let bytes = png_of(p)
+pub fn write_png(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
     if bytes.len() == 0 { return false }
     try { std.sys.Fs.write_atomic(path, bytes.view_of())?; true } catch { std.sys.IoError { .. } => false }
 }
@@ -30,8 +31,9 @@ pub fn helper(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Note>) needs { 
         if job is .None { return }
         let .Some(j) = move job else { return }
         match move j {
-            .Weigh { era, pix } => { let _ = out.send(.Weighed { era, bytes: png_of(pix).len() }) }
-            .Save { path, pix } => { let p = png_path(path); let ok = write_png(p, pix); let _ = out.send(.Saved { path: p, ok }) }
+            .Weigh { of, pix } => { let _ = out.send(.Weighed { of, png: png_of(pix) }) }
+            .Save { path, pix } => { let p = png_path(path); let ok = write_png(p, png_of(pix)); let _ = out.send(.Saved { path: p, ok }) }
+            .Write { path, png } => { let p = png_path(path); let ok = write_png(p, png); let _ = out.send(.Saved { path: p, ok }) }
             .Load { path } => {
                 if move open_picture(path) is .Some(got) { let (pix, scaled) = move got; let _ = out.send(.Loaded { path, pix, scaled }) } else { let _ = out.send(.Unread) }
             }

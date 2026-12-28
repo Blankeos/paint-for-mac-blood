@@ -140,3 +140,22 @@ test "a picture survives being written as a PNG" {
     let back = try { image.png_decode(png_of(p).view_of(), image.Caps.default(), .Libpng)? } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
     assert back.w == 17 && back.h == 9 && back.pixels == bytes_of_pixels(p.px.view_of())
 }
+
+test "a PNG is only saved again while nothing changed" {
+    let a = app()
+    a.made = [1]
+    a.made_of = a.print_of()
+    assert a.ready_png().is_some()
+    // In the middle of a stroke, which is no step yet.
+    a.c.tool = .Brush
+    a.c.down(Pt { x: 492.0, y: 295.0 }, .Left, Held {}, 1)
+    assert a.ready_png().is_none()
+    a.c.up(Pt { x: 492.0, y: 295.0 }, Held {})
+    a.made_of = a.print_of()
+    // While the opacity still moves.
+    a.c.fade(a.c.doc.active, 0.5, true)
+    assert a.ready_png().is_none()
+    a.made_of = a.print_of()
+    a.act(.Undo)
+    assert a.ready_png().is_none()
+}

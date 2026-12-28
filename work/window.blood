@@ -48,7 +48,7 @@ priv fn key_of(word: str) -> (ui.KeyIn, ui.Mods) {
 }
 
 /// Does what the app asked for. False when it asked to quit.
-priv fn serve(mut a: App, mut sh: ui.Window, jobs: std.sync.Channel<Job>, mut remember: bool, mut mixing: bool, watch: str) -> bool needs { ui.WindowHost, Shell, Pictures } {
+priv fn serve(mut a: App, mut sh: ui.Window, jobs: std.sync.Channel<Job>, saves: std.sync.Channel<Job>, mut remember: bool, mut mixing: bool, watch: str) -> bool needs { ui.WindowHost, Shell, Pictures } {
     while !a.needs.is_empty() {
         for n in move std.mem.take(mut a.needs) {
             match move n {
@@ -57,7 +57,11 @@ priv fn serve(mut a: App, mut sh: ui.Window, jobs: std.sync.Channel<Job>, mut re
                 .Save => {
                     let name = "${safe_name(a.c.doc.name)}.png"
                     let p = if watch.len() > 0 { std.path.join(watch, name) } else { pick_place(name) }
-                    if p.len() > 0 { let pix = a.c.flatten(); let _ = jobs.send(.Save { path: p, pix }) } else { a.tell("Export cancelled — nothing was saved.", .Info) }
+                    if p.len() > 0 {
+                        a.saving += 1
+                        let job: Job = if a.ready_png() is .Some(png) { .Write { path: p, png: png.to_owned() } } else { .Save { path: p, pix: a.c.flatten() } }
+                        let _ = saves.send(move job)
+                    } else { a.tell("Export cancelled — nothing was saved.", .Info) }
                 }
                 .Copy => if move std.mem.take(mut a.going) is .Some(p) {
                     let png = png_of(p)
@@ -123,7 +127,7 @@ priv fn same_hints(a: Vec<Hint>, b: Vec<Hint>) -> bool {
     true
 }
 
-pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Channel<Note>) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, Shell, Pictures, Letters, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, saves: std.sync.Channel<Job>, out: std.sync.Channel<Note>) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, Shell, Pictures, Letters, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let began = std.sys.Clock.now()
     let watching = start.watch.len() > 0
     let folder = if start.home.len() > 0 { start.home.clone() } else { app_folder() }
@@ -162,7 +166,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
     let ahead: u64 = 0
     loop {
         let blinks = a.c.draft.is_some() && !a.calm
-        let wait: u64 = if play.rests(a.now) { 2 } else if first || again || play.busy(start) { 0 } else if scene.wants_frame() { 50 } else if a.png_asked { 12 } else if blinks { 120 } else { 250 }
+        let wait: u64 = if play.rests(a.now) { 2 } else if first || again || play.busy(start) { 0 } else if a.saving > 0 { 4 } else if scene.wants_frame() { 50 } else if a.png_asked { 12 } else if blinks { 120 } else { 250 }
         let n = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
             sh.poll_window(wait, mut into, mut scene, text)
@@ -201,14 +205,14 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
             let c = Shell.mixed()
             if c != 0 { a.paint((c & 0xffffff).to_u32(), mixing, false); touched = true }
         }
-        if !serve(mut a, mut sh, jobs, mut remember, mut mixing, start.watch) { break }
+        if !serve(mut a, mut sh, jobs, saves, mut remember, mut mixing, start.watch) { break }
         while out.len() > 0 {
             let got: Option<Note> = match move out.try_recv() { .Ok(x) => .Some(x), .Err(_) => .None }
             let .Some(x) = move got else { break }
             touched = true
             match move x {
-                .Weighed { era, bytes } => { a.png = .Some(bytes); a.png_era = era; a.png_asked = false }
-                .Saved { path, ok } => { play.wrote(std.sys.Clock.now() + ahead - began + SECOND); if ok { a.saved(std.path.file_name(path) ?? path) } else { a.tell("Export failed. Please try again.", .Bad) } }
+                .Weighed { of, png } => { a.png = .Some(png.len()); a.png_era = of.era; a.png_asked = false; a.made = png; a.made_of = of }
+                .Saved { path, ok } => { a.saving -= std.num.min<u64>(a.saving, 1); play.wrote(std.sys.Clock.now() + ahead - began + SECOND); if ok { a.saved(std.path.file_name(path) ?? path) } else { a.tell("Export failed. Please try again.", .Bad) } }
                 .Loaded { path, pix, scaled } => a.landed(pix, std.path.file_name(path) ?? path, scaled)
                 .Unread => a.tell("Couldn't open that image. Try PNG, JPG, WebP, GIF, or SVG.", .Bad)
             }
@@ -256,7 +260,7 @@ pub fn window_loop(start: Start, jobs: std.sync.Channel<Job>, out: std.sync.Chan
             if !same_hints(next, hints) { hints = next; Shell.hints_clear(); for x in hints { Shell.hint(x.at.x.to_f64(), x.at.y.to_f64(), x.at.w.to_f64(), x.at.h.to_f64(), x.text) } }
         }
         // How large the picture is as a file, once it holds still.
-        if (a.png.is_none() || a.png_era != a.c.era) && !a.png_asked && a.c.mode is .Idle { a.png_asked = true; let pix = a.c.doc.flatten(); let _ = jobs.send(.Weigh { era: a.c.era, pix }) }
+        if (a.png.is_none() || a.png_era != a.c.era) && !a.png_asked && a.c.mode is .Idle { a.png_asked = true; let pix = a.c.doc.flatten(); let _ = jobs.send(.Weigh { of: a.print_of(), pix }) }
         if remember { if kept == 0 { kept = now } else if now > kept + SECOND / 2 || watching { remember = false; kept = 0; try { std.sys.Fs.write_atomic(place, std.bytes.of_str(a.prefs.write()).view_of())? } catch { std.sys.IoError { .. } => () } } }
         // What was asked to have the keyboard may only exist now that it has been drawn.
         if a.focus is .Some(id) {
