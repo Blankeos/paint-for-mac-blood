@@ -1,0 +1,564 @@
+/// Everything the window knows, and what can happen to it.
+namespace paint
+
+/// The window around the picture, in points.
+pub const HEAD: f32 = 202.0
+pub const FOOT: f32 = 28.0
+pub const SIDE: f32 = 236.0
+
+pub const APP: str = "Paint for Mac"
+
+@derive(Copy, Eq, Show) pub enum Act {
+    New, Open, Export, Undo, Redo, Cut, Copy, Paste, SelectAll, ClearPicked, ClearLayer, ZoomIn, ZoomOut, Actual, Fit, Shade, Layers, Crop, Free, Left, Right, Across, Down, Swap, Resize, Keys, Apply, Cancel
+    AddLayer, CopyLayer, MergeLayer, LayerUp, LayerDown, DropLayer
+}
+
+@derive(Copy, Eq, Show) pub enum Tone { Info, Good, Bad }
+
+/// Why a picture is about to be replaced.
+@derive(Copy, Eq, Show) pub enum Why { Open, Paste, Drop }
+
+@derive(Copy, Eq, Show) pub enum Panel { None, New, Resize, Keys, Sure { why: Why } }
+
+/// The size of a new canvas as it is typed.
+pub struct Form { w: str = "800", h: str = "600", white: bool = true, ax: u64 = 1, ay: u64 = 1 }
+
+@derive(Copy, Eq, Show) pub enum Slide { Tool, Layer }
+
+/// The text on the canvas in lines, in pixels from its corner.
+pub struct Lay { wide: f64 = 0.0, lines: u64 = 1, caret_x: f64 = 0.0, caret_y: f64 = 0.0, picked: Vec<Frame> = [] }
+
+/// What a press can mean.
+@derive(Copy, Eq, Show) pub enum Tap {
+    Do(Act)
+    Pick(Tool)
+    Size(f64)
+    Tolerance(u32)
+    Filled(bool)
+    Letters(Face)
+    Bold
+    Italic
+    Paint { rgb: u32, second: bool }
+    /// Opens the system's colours for one of the two.
+    Mix { second: bool }
+    Menu(u64)
+    /// The pointer came over another menu while one is open.
+    MenuOver(u64)
+    CloseMenu
+    // Dialogs.
+    Close
+    Submit
+    SwapSize
+    Preset(u64)
+    White(bool)
+    Anchor { x: u64, y: u64 }
+    AnchorBy { x: u64, y: u64 }
+    // Layers.
+    Layer(u64)
+    Eye(u64)
+    Rename(u64)
+    Named { keep: bool }
+    Fade { value: f64, live: bool }
+    /// A slider was put somewhere, from 0 to 1.
+    Slide { which: Slide, to: f64, held: bool }
+}
+
+pub enum Msg {
+    None
+    Tap(Tap)
+    Stage(ui.InputEvent)
+    Wide(str)
+    Tall(str)
+    Name(str)
+}
+
+/// What the window has to do for the app.
+pub enum Need {
+    Open
+    Save
+    Paste
+    Copy
+    CopyText { text: str }
+    PasteText
+    Mix { second: bool }
+    Remember
+    Load { path: str }
+    Quit
+}
+
+/// A small message that passes by.
+pub struct Toast { text: str = "", tone: Tone = .Info, until: u64 = 0, from: u64 = 0 }
+
+/// A picture on its way in: from a file, or from the clipboard.
+pub enum Coming { File { path: str }, Pasted { pix: Pix, scaled: bool } }
+
+pub struct App {
+    c: Canvas
+    look: Look
+    prefs: Prefs
+    sizes: Vec<f64>
+    letters: TextStyle = TextStyle {}
+    menu: Option<u64> = .None
+    sheet: Panel = .None
+    form: Form = Form {}
+    toast: Toast = Toast {}
+    /// A file is held over the window.
+    over: bool = false
+    naming: Option<u64> = .None
+    name: str = ""
+    /// The list of layers was used last, so the arrow keys go through it.
+    rows: bool = false
+    /// Earlier states of the text that is being typed, and those that were undone.
+    past: Vec<str> = []
+    future: Vec<str> = []
+    coming: Option<Coming> = .None
+    /// A picture for the clipboard.
+    going: Option<Pix> = .None
+    /// How many bytes the picture takes as a PNG, and which era that was counted for.
+    png: Option<u64> = .None
+    png_era: u64 = 0
+    png_asked: bool = false
+    art: Art
+    w: f32 = 1220.0
+    h: f32 = 820.0
+    /// Pixels of the screen for each point.
+    px: f64 = 2.0
+    now: u64 = 0
+    /// Where the text that is being typed lies, as whoever draws its letters says.
+    lay: Lay = Lay {}
+    /// When something was last typed, so that the caret stays put.
+    typed: u64 = 0
+    /// Which slider is held: the one of the tool, or the one of the layer.
+    held: Option<Slide> = .None
+    /// Nothing glides or fades.
+    calm: bool = false
+    needs: Vec<Need> = []
+    focus: Option<ui.Id> = .None
+}
+
+pub fn App.new(move prefs: Prefs, system_dark: bool) -> App {
+    let c = Canvas.new(Doc.new(800, 600, true, "Untitled"))
+    let sizes: Vec<f64> = []
+    for t in TOOLS { sizes.push(t.facts().size) }
+    let dark = if prefs.shade is .Some(s) { s == .Dark } else { system_dark }
+    let a = App { c, look: Look.of(dark), prefs, sizes, art: Art.new() }
+    a.options()
+    a
+}
+
+priv fn index_of(t: Tool) -> u64 { for i in 0..TOOLS.len() { if TOOLS[i] == t { return i } }; 0 }
+
+pub fn App.size(a: App) -> f64 { a.sizes[index_of(a.c.tool)] }
+
+/// Hands the picture what is chosen for the tool.
+pub fn App.options(mut a: App) {
+    a.c.color = a.prefs.color
+    a.c.second = a.prefs.second
+    a.c.size = a.size()
+    a.letters.size = a.sizes[index_of(.Text)]
+    if a.c.mode is .Idle { a.c.inked = a.prefs.color }
+}
+
+pub fn App.need(mut a: App, move n: Need) { a.needs.push(move n) }
+
+pub fn App.tell(mut a: App, text: str, tone: Tone) { a.toast = Toast { text: text.clone(), tone, until: a.now + 3_000_000_000, from: a.now } }
+
+/// A dialog lies over everything.
+pub fn App.covered(a: App) -> bool { a.sheet != .None }
+
+pub fn App.stage(a: App) -> ui.Rect { ui.Rect.new(0.0, HEAD, (a.w - if a.prefs.layers { SIDE } else { 0.0 }).max(1.0), (a.h - HEAD - FOOT).max(1.0)) }
+
+pub fn stage_id() -> ui.Id { ui.key("root").child("table").child("stage") }
+
+/// The canvas takes the keys again, unless a field or a dialog has them.
+pub fn App.refocus(mut a: App) { if !a.covered() && a.naming.is_none() { a.focus = .Some(stage_id()) } }
+
+pub fn App.title(a: App) -> str { let n = a.c.doc.name.trim(); "${if a.c.doc.dirty() { "● " } else { "" }}${if n.len() == 0 { "Untitled" } else { n }} — ${APP}" }
+
+// ---- Colours
+
+pub fn App.paint(mut a: App, rgb: u32, second: bool, remember: bool) {
+    if second { a.prefs.second = rgb } else { a.prefs.color = rgb }
+    if remember { a.prefs.used(rgb) }
+    a.need(.Remember)
+    a.options()
+}
+
+// ---- What the menus, buttons and keys do
+
+pub fn App.act(mut a: App, x: Act) {
+    a.menu = .None
+    match x {
+        .New => { a.form = Form {}; a.open_sheet(.New) }
+        .Resize => { a.form = Form { w: "${a.c.doc.w}", h: "${a.c.doc.h}" }; a.open_sheet(.Resize) }
+        .Keys => a.open_sheet(.Keys)
+        .Open => if a.c.doc.dirty() { a.open_sheet(.Sure { why: .Open }) } else { a.need(.Open) }
+        .Export => a.need(.Save)
+        .Paste => a.need(.Paste)
+        .Undo => a.c.undo()
+        .Redo => a.c.redo()
+        .Copy => a.copied(false)
+        .Cut => if a.c.has_selection() { a.copied(true) } else { a.tell("Select an area first with the Select tool (V).", .Info) }
+        .SelectAll => { a.c.take_tool(.Select); a.options(); a.c.select_all() }
+        .ClearPicked => a.clear_picked(true)
+        .ClearLayer => if a.c.clear() { a.tell("Canvas cleared — ⌘Z to undo.", .Good) } else { a.tell("The canvas is already blank.", .Info) }
+        .ZoomIn => a.c.zoom_step(true)
+        .ZoomOut => a.c.zoom_step(false)
+        .Actual => a.c.actual_size()
+        .Fit => a.c.fit()
+        .Shade => {
+            let dark = !a.look.dark
+            a.look = Look.of(dark)
+            a.prefs.shade = .Some(if dark { .Dark } else { .Light })
+            a.need(.Remember)
+            a.tell(if dark { "Dark mode." } else { "Light mode." }, .Info)
+        }
+        .Layers => { a.prefs.layers = !a.prefs.layers; a.naming = .None; a.need(.Remember) }
+        .Crop => if !a.c.crop() { a.tell("Select an area first with the Select tool (V), then crop.", .Info) }
+        .Free => { a.c.take_tool(.Select); a.options(); if !a.c.free_transform() { a.tell("Nothing to transform on this layer.", .Info) } }
+        .Left => { let _ = a.c.turn(false) }
+        .Right => { let _ = a.c.turn(true) }
+        .Across => { let _ = a.c.flip(.Horizontal) }
+        .Down => { let _ = a.c.flip(.Vertical) }
+        .Swap => { let (p, q) = (a.prefs.color, a.prefs.second); a.prefs.color = q; a.prefs.second = p; a.need(.Remember); a.options() }
+        .Apply => a.c.settle()
+        .Cancel => a.c.cancel_selection()
+        .AddLayer => a.c.on_layers { mut d => d.add_layer() }
+        .CopyLayer => a.c.on_layers { mut d => d.copy_layer() }
+        .MergeLayer => if a.c.doc.at() == 0 { a.tell("No layer below to merge into.", .Info) } else { a.c.on_layers { mut d => let _ = d.merge_down() } }
+        .DropLayer => if a.c.doc.layers.len() < 2 { a.tell("Keep at least one layer.", .Info) } else { a.c.on_layers { mut d => let _ = d.drop_layer() } }
+        .LayerUp => { let id = a.c.doc.active; a.c.on_layers { mut d => let _ = d.move_layer(id, true) } }
+        .LayerDown => { let id = a.c.doc.active; a.c.on_layers { mut d => let _ = d.move_layer(id, false) } }
+    }
+}
+
+priv fn App.clear_picked(mut a: App, quiet: bool) {
+    if a.c.delete_selection() { a.tell("Selection cleared — ⌘Z to undo.", .Good) } else if !quiet { a.tell("Select an area first with the Select tool (V).", .Info) }
+}
+
+/// Copies what is picked, or everything. The words come first and are taken back when the clipboard refuses.
+priv fn App.copied(mut a: App, cut: bool) {
+    let (pix, picked) = a.c.taken()
+    let (w, h) = (pix.w, pix.h)
+    a.going = .Some(move pix)
+    a.need(.Copy)
+    if cut { let _ = a.c.delete_selection(); a.tell("Cut ${w} × ${h} px to the clipboard.", .Good) }
+    else if picked { a.tell("Copied selection (${w} × ${h} px) as PNG.", .Good) }
+    else { a.tell("Copied ${w} × ${h} px canvas as PNG.", .Good) }
+}
+
+pub fn App.open_sheet(mut a: App, s: Panel) {
+    a.sheet = s
+    a.menu = .None
+    a.naming = .None
+    a.c.space = false
+    a.focus = .Some(sheet_id(match s { .New | .Resize => "wide", .Keys => "close", _ => "no" }))
+}
+
+pub fn App.close_sheet(mut a: App) { a.sheet = .None; a.coming = .None; a.refocus() }
+
+// ---- Pictures that come in
+
+/// A file was dropped on the window, or opened from the Finder.
+pub fn App.dropped(mut a: App, path: str) {
+    if a.covered() { return }
+    if !can_open(path) { a.tell("That file isn't an image. Try PNG, JPG, WebP, GIF, or SVG.", .Bad); return }
+    if a.c.doc.dirty() { a.coming = .Some(.File { path: path.clone() }); a.open_sheet(.Sure { why: .Drop }) } else { a.need(.Load { path: path.clone() }) }
+}
+
+pub const FORMATS: [str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"]
+
+pub fn can_open(path: str) -> bool {
+    let low = std.text.ascii_lower_str(path)
+    for f in FORMATS { if low.ends_with(".${f}") { return true } }
+    false
+}
+
+/// The clipboard had this. `None` when there was no picture on it.
+pub fn App.pasted(mut a: App, move got: Option<Pix>, scaled: bool) {
+    if move got is .Some(pix) {
+        if a.c.doc.dirty() { a.coming = .Some(.Pasted { pix, scaled }); a.open_sheet(.Sure { why: .Paste }) } else { a.landed(pix, "Pasted image", scaled) }
+    } else { a.tell("No image found on the clipboard.", .Info) }
+}
+
+/// A picture is here, and becomes the canvas.
+pub fn App.landed(mut a: App, move pix: Pix, name: str, scaled: bool) {
+    let (w, h) = (pix.w, pix.h)
+    let white = pix.is_solid()
+    a.c.open(Doc.of(pix, white, file_stem(name)))
+    a.png = .None
+    a.tell("Opened ${w} × ${h} px${if scaled { " (scaled down to fit the canvas limits)" } else { "" }}.", .Good)
+}
+
+/// The picture was written to a file.
+pub fn App.saved(mut a: App, name: str) { a.tell("Saved ${name} to disk.", .Good) }
+
+priv fn App.sure(mut a: App) {
+    let .Sure { why } = a.sheet else { return }
+    let got = move std.mem.take(mut a.coming)
+    a.close_sheet()
+    if why == .Open { a.need(.Open); return }
+    if move got is .Some(x) { match move x { .File { path } => a.need(.Load { path }), .Pasted { pix, scaled } => a.landed(pix, "Pasted image", scaled) } }
+}
+
+// ---- Dialogs
+
+pub fn digits(s: str) -> str { let out = ""; for c in s.chars() { if c >= '0' && c <= '9' && out.len() < 4 { std.text.push_scalar(mut out, c) } }; out }
+
+priv fn number(s: str) -> Option<f64> { try { .Some(std.num.parse_f64(s)?) } catch { std.Malformed { .. } => .None } }
+
+pub fn Form.fault(f: Form) -> str { size_fault(number(f.w), number(f.h)) }
+
+priv fn App.submit(mut a: App) {
+    if a.sheet is .Sure { .. } { a.sure(); return }
+    if a.sheet == .Keys { a.close_sheet(); return }
+    if a.form.fault().len() > 0 { return }
+    let (w, h) = (std.num.parse_u64(a.form.w) ?? 0, std.num.parse_u64(a.form.h) ?? 0)
+    if a.sheet == .New {
+        a.c.open(Doc.new(w, h, a.form.white, "Untitled"))
+        a.png = .None
+        a.tell("New ${w} × ${h} px canvas ready.", .Good)
+    } else {
+        a.c.resize(w, h, a.form.ax, a.form.ay)
+        a.tell("Canvas resized to ${w} × ${h} px — ⌘Z to undo.", .Good)
+    }
+    a.close_sheet()
+}
+
+// ---- Layers
+
+priv fn App.named(mut a: App, keep: bool) {
+    let .Some(id) = a.naming else { return }
+    a.naming = .None
+    let name = a.name.trim().clone()
+    if keep && name.len() > 0 { a.c.on_layers { mut d => let _ = d.rename(id, name) } }
+    a.refocus()
+}
+
+priv fn App.start_naming(mut a: App, id: u64) {
+    if a.c.doc.find(id) is .Some(i) {
+        a.name = a.c.doc.layers[i].name.clone()
+        a.naming = .Some(id)
+        a.focus = .Some(ui.Id.index(ui.key("root").child("layers").child("list").child("rows"), id).child("naming").child("room").child("name"))
+    }
+}
+
+// ---- What happens
+
+pub fn App.hear(mut a: App, move msg: Msg) {
+    match move msg {
+        .None => {}
+        .Stage(e) => {
+            if e.kind is .Down { .. } { a.named(true); a.rows = false }
+            a.stage_in(e)
+        }
+        .Wide(s) => a.form.w = digits(s)
+        .Tall(s) => a.form.h = digits(s)
+        .Name(s) => a.name = first_chars(s, 48)
+        .Tap(t) => a.tap(t)
+    }
+    a.listen()
+}
+
+priv fn App.tap(mut a: App, t: Tap) {
+    // Pressing anything else ends a name that is being typed, and keeps it.
+    if a.naming.is_some() && !(t is .Named { .. } | .MenuOver(_)) { a.named(true) }
+    if !(t is .MenuOver(_) | .Named { .. }) { a.rows = t is .Layer(_) | .Eye(_) }
+    match t {
+        .Do(x) => a.act(x)
+        .Pick(t) => { a.c.take_tool(t); a.options() }
+        .Size(v) => a.resize_tool(v)
+        .Tolerance(v) => a.c.tolerance = v
+        .Filled(on) => a.c.filled = on
+        .Letters(f) => a.letters.face = f
+        .Bold => a.letters.bold = !a.letters.bold
+        .Italic => a.letters.italic = !a.letters.italic
+        .Paint { rgb, second } => a.paint(rgb, second, true)
+        .Mix { second } => a.need(.Mix { second })
+        .Menu(m) => a.menu = if a.menu == .Some(m) { .None } else { .Some(m) }
+        .MenuOver(m) => if a.menu.is_some() { a.menu = .Some(m) }
+        .CloseMenu => a.menu = .None
+        .Close => a.close_sheet()
+        .Submit => a.submit()
+        .SwapSize => { let (w, h) = (a.form.w.clone(), a.form.h.clone()); a.form.w = h; a.form.h = w }
+        .Preset(i) => { a.form.w = "${PRESETS[i].0}"; a.form.h = "${PRESETS[i].1}" }
+        .White(on) => a.form.white = on
+        .Anchor { x, y } => { a.form.ax = x; a.form.ay = y }
+        .AnchorBy { x, y } => { a.form.ax = (a.form.ax + x) % 3; a.form.ay = (a.form.ay + y) % 3 }
+        .Layer(id) => a.c.pick_layer(id)
+        .Eye(id) => if a.c.doc.find(id) is .Some(i) { let on = !a.c.doc.layers[i].visible; a.c.on_layers { mut d => let _ = d.show(id, on) } }
+        .Rename(id) => a.start_naming(id)
+        .Named { keep } => a.named(keep)
+        .Slide { which, to, held } => {
+            a.held = if held { .Some(which) } else { .None }
+            match which {
+                .Layer => a.tap(.Fade { value: round_up(to * 100.0) / 100.0, live: held })
+                .Tool => if a.c.tool == .Fill { a.c.tolerance = (round_up(to * FILL_TOLERANCE_MOST.to_f64() / 4.0) * 4.0).to_u32() } else { let f = a.c.tool.facts(); a.resize_tool(f.least + to * (f.most - f.least)) }
+            }
+            if !held { a.refocus() }
+        }
+        .Fade { value, live } => { let id = a.c.doc.active; a.c.fade(id, value, live) }
+    }
+}
+
+/// One layer up or down.
+priv fn App.walk(mut a: App, up: bool) {
+    let (i, n) = (a.c.doc.at(), a.c.doc.layers.len())
+    if up && i + 1 < n { let id = a.c.doc.layers[i + 1].id; a.c.pick_layer(id) } else if !up && i > 0 { let id = a.c.doc.layers[i - 1].id; a.c.pick_layer(id) }
+}
+
+pub fn first_chars(s: str, n: u64) -> str { let out = ""; let k: u64 = 0; for c in s.chars() { if k == n { break }; std.text.push_scalar(mut out, c); k += 1 }; out }
+
+priv fn App.resize_tool(mut a: App, v: f64) {
+    let f = a.c.tool.facts()
+    if f.most == 0.0 { return }
+    a.sizes[index_of(a.c.tool)] = clamp_to(round_up(v), f.least, f.most)
+    a.options()
+}
+
+/// What the picture had to say about the last thing done to it.
+pub fn App.listen(mut a: App) {
+    for s in move std.mem.take(mut a.c.says) {
+        match s {
+            .Same => a.tell("That area is already filled with this color.", .Info)
+            .SeeThrough => a.tell("That spot is transparent — try a painted pixel.", .Info)
+            .Picked { rgb, second } => a.paint(rgb, second, true)
+            .TextStart | .TextEnd => { a.past = []; a.future = [] }
+        }
+    }
+}
+
+// ---- The canvas
+
+/// How far a sheet of the window lies inside it.
+priv fn stage_point(e: ui.InputEvent) -> Pt { Pt { x: e.x.to_f64(), y: e.y.to_f64() } }
+
+pub fn App.stage_in(mut a: App, move e: ui.InputEvent) {
+    let held = Held { shift: e.mods.shift, alt: e.mods.opt }
+    match e.kind {
+        .Down { button, clicks } => {
+            a.menu = .None
+            a.c.down(stage_point(e), match button { .Left => .Left, .Right => .Right, .Middle => .Middle }, held, clicks)
+        }
+        .Move => a.c.moved_to(stage_point(e), held)
+        .Up { .. } => a.c.up(stage_point(e), held)
+        .Cancel => a.c.abort()
+        .Leave => a.c.leave()
+        .Wheel { dx, dy, .. } => a.c.wheel(dx.to_f64(), dy.to_f64(), e.mods.cmd || e.mods.ctrl, e.mods.shift, stage_point(e))
+        .Text { text } => if a.c.draft.is_some() { a.type_in(text) } else { a.letter(text, e.mods) }
+        .Composing { text, .. } => if a.c.draft is .Some(d) { a.c.draft = .Some(Draft { x: d.x, y: d.y, typing: Typing { marked: text.clone(), text: d.typing.text.clone(), at: d.typing.at, from: d.typing.from } }) }
+        .Key { key, repeat } => a.key_in(key, e.mods, repeat)
+        .KeyUp { key } => if key == .Space { a.c.space = false }
+        .Blur => { a.c.space = false; if !a.covered() && a.naming.is_none() { a.c.commit_text() } }
+        _ => {}
+    }
+}
+
+/// Whether the canvas wants this key, so nothing else gets it.
+pub fn App.wants(a: App, key: ui.KeyIn, m: ui.Mods) -> bool {
+    if a.menu.is_some() { return key == .Escape }
+    if a.c.draft.is_some() {
+        if m.cmd || m.ctrl { return key is .Enter | .Left | .Right | .Up | .Down | .Backspace | .Delete || is_letter(key, 'a') || is_letter(key, 'c') || is_letter(key, 'x') || is_letter(key, 'v') || is_letter(key, 'z') }
+        return key is .Enter | .Escape | .Backspace | .Delete | .Space | .Left | .Right | .Up | .Down | .Home | .End | .Tab
+    }
+    if m.cmd || m.ctrl { return false }
+    if a.rows && (key is .Up | .Down || key == .F { n: 2 }) { return !m.opt }
+    if key is .Left | .Right | .Up | .Down { return !m.opt && a.c.has_selection() }
+    if key == .Enter { return !m.opt && a.c.has_selection() }
+    !m.opt && key is .Space | .Escape | .Backspace | .Delete
+}
+
+pub fn is_letter(key: ui.KeyIn, c: u32) -> bool { if key is .Char { ch } { ch == c } else { false } }
+
+priv fn App.key_in(mut a: App, key: ui.KeyIn, m: ui.Mods, repeat: bool) {
+    if a.menu.is_some() { a.menu = .None; return }
+    if a.c.draft.is_some() { a.edit_key(key, m); return }
+    if a.rows && key is .Up | .Down { a.walk(key == .Up); return }
+    if a.rows && (key == .F { n: 2 }) { let id = a.c.doc.active; a.start_naming(id); return }
+    let far: f64 = if m.shift { 10.0 } else { 1.0 }
+    match key {
+        .Left | .Right | .Up | .Down => {
+            if a.c.turning { if key is .Left | .Right { a.c.turn_by((if key == .Right { 1.0 } else { -1.0 }) * if m.shift { 15.0 } else { 1.0 }) }; return }
+            let _ = a.c.shift_by(if key == .Left { 0.0 - far } else if key == .Right { far } else { 0.0 }, if key == .Up { 0.0 - far } else if key == .Down { far } else { 0.0 })
+        }
+        .Space => if !repeat { a.c.space = true }
+        .Enter => a.c.settle()
+        .Escape => a.c.cancel_selection()
+        .Backspace | .Delete => a.clear_picked(false)
+        _ => {}
+    }
+}
+
+/// One key without a command: a tool, or one of the few others.
+priv fn App.letter(mut a: App, text: str, m: ui.Mods) {
+    if a.menu.is_some() || m.opt || text.len() != 1 { return }
+    let c = std.text.ascii_upper_str(text).clone()
+    if c == "?" || (m.shift && c == "/") { a.act(.Keys); return }
+    if m.shift {
+        if c == "D" { a.act(.Shade); return }
+        if c == "T" { a.act(.Free); return }
+    } else if tool_of(c) is .Some(t) { a.c.take_tool(t); a.options(); return }
+    match c {
+        "X" => a.act(.Swap)
+        "[" => a.resize_tool(a.size() - a.c.tool.step())
+        "]" => a.resize_tool(a.size() + a.c.tool.step())
+        "+" | "=" => a.act(.ZoomIn)
+        "-" | "_" => a.act(.ZoomOut)
+        _ => {}
+    }
+}
+
+// ---- Typing on the canvas
+
+pub fn App.type_in(mut a: App, text: str) {
+    if move std.mem.take(mut a.c.draft) is .Some(d) {
+        a.past.push(d.typing.text.clone())
+        a.future = []
+        d.typing.insert(text)
+        a.c.draft = .Some(move d)
+    }
+}
+
+/// Undo and redo inside the text.
+priv fn App.retype(mut a: App, mut t: Typing, back: bool) {
+    let got: Option<str> = try { .Some(if back { a.past.pop()? } else { a.future.pop()? }) } catch { std.NotFound { .. } => .None }
+    let .Some(text) = got else { return }
+    if back { a.future.push(t.text.clone()) } else { a.past.push(t.text.clone()) }
+    t.text = text
+    t.at = t.text.len()
+    t.from = t.at
+}
+
+priv fn App.edit_key(mut a: App, key: ui.KeyIn, m: ui.Mods) {
+    if key == .Escape { a.c.drop_text(); return }
+    if key == .Tab { a.c.commit_text(); return }
+    if key == .Enter && (m.cmd || m.ctrl) { a.c.commit_text(); return }
+    if move std.mem.take(mut a.c.draft) is .Some(d) {
+        let t = move d.typing
+        let was = t.text.clone()
+        let n = t.text.len()
+        let one = t.at == t.from || m.shift
+        let (lo, hi) = t.span()
+        if is_letter(key, 'a') { t.from = 0; t.at = n }
+        else if is_letter(key, 'c') || is_letter(key, 'x') { if t.at != t.from { a.need(.CopyText { text: t.picked() }); if is_letter(key, 'x') { t.insert("") } } }
+        else if is_letter(key, 'v') { a.need(.PasteText) }
+        else if is_letter(key, 'z') { a.retype(mut t, !m.shift); was = t.text.clone() }
+        else {
+            match key {
+                .Enter => t.insert("\n")
+                .Space => t.insert(" ")
+                .Backspace => t.erase(if m.cmd { line_start(t.text, t.at) } else if m.opt { word_before(t.text, t.at) } else { before(t.text, t.at) })
+                .Delete => t.erase(if m.opt { word_after(t.text, t.at) } else { after(t.text, t.at) })
+                .Left => t.go(if m.cmd { line_start(t.text, t.at) } else if m.opt { word_before(t.text, t.at) } else if one { before(t.text, t.at) } else { lo }, m.shift)
+                .Right => t.go(if m.cmd { line_end(t.text, t.at) } else if m.opt { word_after(t.text, t.at) } else if one { after(t.text, t.at) } else { hi }, m.shift)
+                .Home => t.go(line_start(t.text, t.at), m.shift)
+                .End => t.go(line_end(t.text, t.at), m.shift)
+                .Up => { let from = line_start(t.text, t.at); let to = if m.cmd || from == 0 { 0 } else { let top = line_start(t.text, from - 1); std.num.min<u64>(t.text.floor_char_boundary(top + t.at - from), from - 1) }; t.go(to, m.shift) }
+                .Down => { let end = line_end(t.text, t.at); let to = if m.cmd || end == n { n } else { std.num.min<u64>(t.text.floor_char_boundary(std.num.min<u64>(end + 1 + t.at - line_start(t.text, t.at), n)), line_end(t.text, end + 1)) }; t.go(to, m.shift) }
+                _ => {}
+            }
+        }
+        if t.text != was { a.past.push(was); a.future = [] }
+        a.c.draft = .Some(Draft { x: d.x, y: d.y, typing: t })
+    }
+}
