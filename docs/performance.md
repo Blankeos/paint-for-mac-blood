@@ -32,7 +32,7 @@ Time from start to end:
 
 ## What it was measured on
 
-An Apple M6 with 16 GB, macOS 27.2, December 2026. The original is commit `01e3d40`, built with `tauri build --bundles app`. The window is 1220 × 820 points.
+An Apple M6 with 16 GB, macOS 27.2, December 2026. The original is commit `01e3d40`, built with `tauri build --bundles app`. This app is commit `0e6d185`. The window is 1220 × 820 points.
 
 The Mac was busy with other work the whole time (a load of 12 to 20 on 12 cores), so each number is the median of five runs, the two apps taking turns. Expect lower numbers on an idle one.
 

@@ -1,4 +1,4 @@
-# The big picture alone, in a real window (32 points shorter, for the title bar), kept open so that its memory can be read
+# The big picture alone, in a real window, kept open so that its memory can be read
 # 3000 by 2000 with four layers, each with a stroke on it
 wait 500
 press cmd+n
@@ -7,7 +7,7 @@ press cmd+a
 wait 50
 type 3000
 wait 100
-touch 730,304 730,304
+touch 730,320 730,320
 wait 100
 press cmd+a
 wait 50
@@ -18,11 +18,11 @@ wait 300
 wait 500
 type b
 drag 300,400 500,500 700,420
-click 1007,740
+click 1007,772
 drag 300,420 500,520 700,440
-click 1007,740
+click 1007,772
 drag 300,440 500,540 700,460
-click 1007,740
+click 1007,772
 drag 300,460 500,560 700,480
 wait 500
 wait 30000

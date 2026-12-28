@@ -1,5 +1,5 @@
 // page URL SCRIPT.js : opens the old app's page in the same kind of web view as Tauri's, off screen, runs a script in it and prints what it says.
-// With KEEP=seconds, and the height of the page without a title bar, it then says what the page and WebKit's processes take, and stays that long.
+// With KEEP=seconds it then says what the page and WebKit's processes take, and stays that long.
 import AppKit
 import WebKit
 
@@ -38,7 +38,7 @@ let how = WKWebViewConfiguration()
 how.websiteDataStore = .nonPersistent()
 how.userContentController.addScriptMessageHandler(Work(), contentWorld: .page, name: "work")
 let keep = Double(ProcessInfo.processInfo.environment["KEEP"] ?? "0")!
-let frame = NSRect(x: 0, y: 0, width: 1220, height: keep > 0 ? 788 : 820)
+let frame = NSRect(x: 0, y: 0, width: 1220, height: 820)
 let web = WKWebView(frame: frame, configuration: how)
 let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
 window.contentView = web
