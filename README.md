@@ -76,7 +76,7 @@ As in the original, layers last until you close the window, and closing does not
 
 ## Build it
 
-With [Blood](https://github.com/anomalyco/blood) 0.0.25 and Xcode's command line tools:
+With [Blood](https://github.com/anomalyco/blood) 0.0.26 and Xcode's command line tools:
 
 ```sh
 scripts/bundle.sh          # dist/Paint for Mac Blood.app
