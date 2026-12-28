@@ -378,12 +378,15 @@ void paint_setup(double wide, double tall) {
     const CGFloat bar_tall = NSHeight(w.frame) - NSHeight(w.contentLayoutRect);
     w.contentMinSize = NSMakeSize(960, 640 - bar_tall);
     NSView *view = w.contentView;
-    Class cls = object_getClass(view);
+    // The view is a plain one that has these already, so it becomes one of a kind that answers them.
+    Class cls = objc_allocateClassPair(object_getClass(view), "PaintDropView", 0);
     class_addMethod(cls, @selector(draggingEntered:), (IMP)drop_on, "Q@:@");
     class_addMethod(cls, @selector(draggingUpdated:), (IMP)drop_on, "Q@:@");
     class_addMethod(cls, @selector(draggingExited:), (IMP)drop_off, "v@:@");
     class_addMethod(cls, @selector(prepareForDragOperation:), (IMP)drop_yes, "c@:@");
     class_addMethod(cls, @selector(performDragOperation:), (IMP)drop_do, "c@:@");
+    objc_registerClassPair(cls);
+    object_setClass(view, cls);
     [view registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMagnify handler:^NSEvent *(NSEvent *e) {
         if (e.window != w) return e;
