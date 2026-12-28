@@ -8,21 +8,21 @@
 
 ## Against the original
 
-Both release builds, on an Apple M6. Medians of five runs.
+Both release builds, on an Apple M6. Medians of three runs.
 
 | | Original | This app |
 | --- | ---: | ---: |
 | App, zipped | 2.3 MB | **1.8 MB** |
-| Opening until ready | 293 ms | **208 ms** |
-| Memory, just opened | 94 MB | **82 MB** |
-| Memory, 3,000 × 2,000 with four layers | 371 MB | **275 MB** |
-| Brush stroke, large canvas | 72.6 ms | **3.7 ms** |
-| Fill, large canvas | 207 ms | **49 ms** |
-| Undo, large canvas | 167 ms | **48 ms** |
-| Turning the picture, large canvas | 272 ms | **83 ms** |
-| Exporting a PNG, large canvas | 73 ms | **45 ms** |
-| Exporting a PNG, 800 × 600 | **4.2 ms** | 10.1 ms |
-| Zooming, 800 × 600 | **4.4 ms** | 5.3 ms |
+| Opening until ready | 274 ms | **193 ms** |
+| Memory, just opened | 95 MB | **80 MB** |
+| Memory, 3,000 × 2,000 with four layers | 361 MB | **274 MB** |
+| Brush stroke, large canvas | 73.9 ms | **4.2 ms** |
+| Fill, large canvas | 213 ms | **46 ms** |
+| Undo, large canvas | 174 ms | **37 ms** |
+| Turning the picture, large canvas | 281 ms | **72 ms** |
+| Exporting a PNG, large canvas | 79.6 ms | **11.0 ms** |
+| Exporting a PNG, 800 × 600 | 5.0 ms | **1.5 ms** |
+| Zooming, 800 × 600 | 4.3 ms | **2.9 ms** |
 
 Strokes, fill, undo, turning and zoom are processor time for each step, over all processes. [What was measured, and how](docs/performance.md).
 
