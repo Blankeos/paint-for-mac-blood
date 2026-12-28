@@ -13,7 +13,7 @@ priv fn Board.spoil(mut b: Board, at: (u64, u64)) { if move b.tiles.remove(at) i
 pub fn App.refresh_board(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, std.tasks.Tasks } {
     a.c.doc.refresh()
     let shown = a.c.zoom * a.px
-    let k = a.art.board.size_for(shown, a.c.zoom >= 1.0, !a.c.doc.white && a.art.board.shown != shown && !a.c.doc.seen().is_solid(), a.now)
+    let k = a.art.board.size_for(shown, a.c.zoom >= 1.0, !a.c.doc.damage.is_empty() || !a.c.doc.white && a.art.board.shown != shown && !a.c.doc.seen().is_solid(), a.now)
     let (wide, tall) = (reach_of(a.c.doc.w, k), reach_of(a.c.doc.h, k))
     let now = a.c.overlay()
     let whole = a.art.board.k != k || a.art.board.wide != wide || a.art.board.tall != tall || a.art.board.white != a.c.doc.white

@@ -28,10 +28,10 @@ priv const SPARE: f64 = 1.4
 pub fn Board.due(b: Board, now: u64) -> bool { b.loose && now >= b.since + LINGER }
 
 /// For how many screen pixels to a pixel of the picture the tiles should be drawn. A single step is drawn exactly at once. When more follow, the chip shrinks what is there.
-/// `patterned` is for a picture with grey squares behind it: those must not grow with it.
-pub fn Board.size_for(mut b: Board, want: f64, sharp: bool, patterned: bool, now: u64) -> f64 {
+/// `fresh` is for a picture that changed, and has to be drawn anyway, and for grey squares behind it, which must not grow with it.
+pub fn Board.size_for(mut b: Board, want: f64, sharp: bool, fresh: bool, now: u64) -> f64 {
     let closer = want > b.shown
-    if want != b.shown { b.loose = b.k > 0.0 && !patterned && now < b.since + LINGER; b.shown = want; b.since = now } else if b.due(now) { b.loose = false }
+    if want != b.shown { b.loose = b.k > 0.0 && !fresh && now < b.since + LINGER; b.shown = want; b.since = now } else if b.due(now) { b.loose = false }
     let fits = b.sharp == sharp && b.k >= want && b.k <= want * SHRINK_MOST
     b.sharp = sharp
     if !b.loose { want } else if fits { b.k } else if closer { want * SPARE } else { want }
