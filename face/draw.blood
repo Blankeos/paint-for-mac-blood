@@ -394,7 +394,7 @@ pub fn App.menu_lines(a: App, m: u64) -> Vec<Line> {
 priv fn draw_menu(mut v: ui.View<Msg>, a: App, m: u64) {
     let l: view Look = a.look
     let lines = a.menu_lines(m)
-    let tall: f32 = 12.0
+    let tall: f32 = 10.0
     for x in lines { tall += if x.label.len() == 0 { 9.0 } else { 28.0 } }
     // Anything else that is pressed only closes the menu, like a press on the canvas.
     let x = [8.0f32, 46.95, 88.06][m]
@@ -408,8 +408,8 @@ priv fn draw_menu(mut v: ui.View<Msg>, a: App, m: u64) {
                     v.stack_ix(i, ui.Box { h: .Fixed { pt: 28.0 } }) { mut v =>
                         let ink = if line.off { wash(l.panel, l.faint, 0.55) } else { hue(l.ink) }
                         let over = if line.off { ui.Color.clear() } else { hue(l.hover) }
-                        v.button_box("press", line.label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(over), pressed_bg: .Some(over), color: .Some(ink), hover_color: .Some(ink), pressed_color: .Some(ink), font: type_of(12.0, REGULAR), radius: 4.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }), if line.off { .None } else { .Tap(.Do(line.act)) })
-                        v.stack("keys", ui.Box { w: .Fill, h: .Fill }) { mut v => write_end(mut v, 180.0, 6.65, 14.7, line.keys, 10.5, REGULAR, if line.off { wash(l.panel, l.faint, 0.43) } else { wash(l.panel, l.ink, 0.78) }); v.decorative() }
+                        v.button_box("press", line.label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(over), pressed_bg: .Some(over), font: type_of(0.0, REGULAR), radius: 4.0, pad: ui.Insets.zero() }), if line.off { .None } else { .Tap(.Do(line.act)) })
+                        v.stack("keys", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, 12.0, 5.6, 16.8, line.label, 12.0, REGULAR, ink); write_end(mut v, 180.0, 6.65, 14.7, line.keys, 10.5, REGULAR, if line.off { wash(l.panel, l.faint, 0.43) } else { wash(l.panel, l.ink, 0.78) }); v.decorative() }
                     }
                 }
             }
@@ -420,10 +420,7 @@ priv fn draw_menu(mut v: ui.View<Msg>, a: App, m: u64) {
 // ---- Keys
 
 priv fn draw_keys(mut v: ui.View<Msg>, a: App) {
-    if a.covered() {
-        v.key(.Escape, ui.Mods {}, .Tap(.Close))
-        return
-    }
+    if a.covered() { return }
     if a.menu.is_some() { v.key(.Escape, ui.Mods {}, .Tap(.CloseMenu)) }
     let cmd = ui.Mods { cmd: true }
     let more = ui.Mods { cmd: true, shift: true }

@@ -4,7 +4,7 @@ namespace paint
 /// What a dialog looks like: `w` by `h`, with everything at a place of its own.
 priv fn sheet_box(mut v: ui.View<Msg>, a: App, w: f32, h: f32, body: (mut ui.View<Msg>) -> ()) {
     let l: view Look = a.look
-    let shade = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(0), if l.dark { 0.27 } else { 0.12 })), overlay: true, blocks_input: true, frost: 0.12, fade_enter: !a.calm })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(hue(0), if l.dark { 0.782 } else { 0.453 })), overlay: true, blocks_input: true, fade_enter: !a.calm })
     v.stack("sheet", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
         let (x, y) = (((a.w - w) / 2.0).max(0.0), ((a.h - h) / 2.0).max(0.0))
         v.rect("away", ui.Box { w: .Fill, h: .Fill })
@@ -13,12 +13,16 @@ priv fn sheet_box(mut v: ui.View<Msg>, a: App, w: f32, h: f32, body: (mut ui.Vie
             let style = v.style(ui.Style { bg: .Some(hue(l.panel)), border_w: 1.0, border: .Some(hue(l.edge)), radius: 8.0, shadow_blur: if l.dark { 40.0 } else { 32.0 }, shadow_dy: if l.dark { 14.0 } else { 12.0 }, shadow_alpha: if l.dark { 0.55 } else { 0.2 }, clip_children: a.sheet == .Keys })
             v.stack("box", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style }) { mut v => body(mut v) }
             v.describe_dialog()
+            v.key(.Escape, ui.Mods {}, .Tap(.Close))
         }
     }
 }
 
 /// Something in a dialog that can take the keys.
-pub fn sheet_id(part: str) -> ui.Id { ui.key("root").child("sheet").child("at").child("box").child(part).child(if part == "wide" { "it" } else { "press" }) }
+pub fn sheet_id(part: str) -> ui.Id {
+    if part == "close" { return ui.key("root").child("sheet").child("at").child("box").child("in").child("all").child("page").child("close").child("press") }
+    ui.key("root").child("sheet").child("at").child("box").child(part).child(if part == "wide" { "it" } else { "press" })
+}
 
 pub fn draw_sheet(mut v: ui.View<Msg>, a: App) {
     match a.sheet {
@@ -30,11 +34,18 @@ pub fn draw_sheet(mut v: ui.View<Msg>, a: App) {
     }
 }
 
+/// The words of a button of `w` by `h`, in its middle.
+priv fn words_over(mut v: ui.View<Msg>, w: f32, h: f32, text: str, size: f32, face: u8, ink: ui.Color) {
+    v.stack("words", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => write_mid(mut v, w / 2.0, (h - size * 1.4) / 2.0, size * 1.4, text, size, face, ink) }
+    v.decorative()
+}
+
 /// A button with words at the bottom of a dialog.
 priv fn answer(mut v: ui.View<Msg>, l: Look, key: str, label: str, x: f32, y: f32, w: f32, main: bool, off: bool, tap: Tap) {
     v.stack(key, at_box(x, y)) { mut v =>
         let (bg, hot, held, edge, ink) = if main { if off { (0xd7b2a3u32, 0xd7b2a3u32, 0xd7b2a3u32, l.accent, 0xfff9f5u32) } else { (l.accent, l.lit, l.lit, l.accent, l.on_accent) } } else { (l.field, l.hover, l.press, l.line, l.ink) }
-        v.button_box("press", label, .Fixed { pt: w }, .Fixed { pt: 36.0 }, v.style(ui.Style { bg: .Some(hue(bg)), hover_bg: .Some(hue(hot)), pressed_bg: .Some(hue(held)), border_w: 1.0, border: .Some(hue(edge)), color: .Some(hue(ink)), hover_color: .Some(hue(ink)), pressed_color: .Some(hue(ink)), radius: 4.0, font: ui.Font.aligned(12.0, REGULAR, .Center), pad: ui.Insets.zero() }), if off { .None } else { .Tap(tap) })
+        v.button_box("press", label, .Fixed { pt: w }, .Fixed { pt: 36.0 }, v.style(ui.Style { bg: .Some(hue(bg)), hover_bg: .Some(hue(hot)), pressed_bg: .Some(hue(held)), border_w: 1.0, border: .Some(hue(edge)), radius: 4.0, font: type_of(0.0, REGULAR), pad: ui.Insets.zero() }), if off { .None } else { .Tap(tap) })
+        words_over(mut v, w, 36.0, label, 12.0, REGULAR, hue(ink))
     }
 }
 
@@ -99,7 +110,7 @@ priv fn draw_form(mut v: ui.View<Msg>, a: App, new: bool) {
             write(mut v, 53.0, r.warn + 10.0, 17.4, "Your current canvas will be replaced. Export it first if you want to keep it.", 12.0, HALF, hue(WARN))
         }
         // The fields.
-        let look = v.style(ui.Style { bg: .Some(hue(l.field)), border_w: 1.0, border: .Some(hue(l.line)), hover_border: .Some(hue(l.line)), pressed_border: .Some(hue(l.accent)), radius: 4.0, font: type_of(12.0, BOLD), color: .Some(ink), pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 0.0 } })
+        let look = v.style(ui.Style { bg: .Some(hue(l.field)), border_w: 1.0, border: .Some(hue(l.line)), hover_border: .Some(hue(l.line)), pressed_border: .Some(hue(l.accent)), radius: 4.0, font: type_of(12.0, BOLD), color: .Some(ink), pad: ui.Insets { left: 1.0, top: 0.0, right: 1.0, bottom: 0.0 } })
         for second in [false, true] {
             v.stack(if second { "tall" } else { "wide" }, at_box(if second { 292.0 } else { 32.0 }, 84.39)) { mut v =>
                 v.field("it", if second { "Height" } else { "Width" }, if second { f.h } else { f.w }, ui.FieldSpec { w: .Fixed { pt: 164.0 }, h: .Fixed { pt: 30.0 }, style: look }) { move s => if second { .Tall(s) } else { .Wide(s) } }
@@ -118,7 +129,8 @@ priv fn draw_form(mut v: ui.View<Msg>, a: App, new: bool) {
             let w = [70.92f32, 77.11, 77.11, 83.3, 83.3][i]
             v.stack_at("preset", i, at_box(x, 156.78)) { mut v =>
                 let words = hue(if on { l.accent } else { l.ink })
-                v.button_box("press", "${pw} × ${ph}", .Fixed { pt: w }, .Fixed { pt: 28.0 }, v.style(ui.Style { bg: .Some(hue(if on { l.tint } else { l.field })), hover_bg: .Some(hue(if on { l.tint } else { l.hover })), pressed_bg: .Some(hue(if on { l.tint } else { l.press })), border_w: 1.0, border: .Some(hue(if on { l.accent } else { l.line })), color: .Some(words), hover_color: .Some(words), pressed_color: .Some(words), radius: 4.0, font: ui.Font.aligned(11.0, HALF, .Center), pad: ui.Insets.zero() }), .Tap(.Preset(i)))
+                v.button_box("press", "${pw} × ${ph}", .Fixed { pt: w }, .Fixed { pt: 28.0 }, v.style(ui.Style { bg: .Some(hue(if on { l.tint } else { l.field })), hover_bg: .Some(hue(if on { l.tint } else { l.hover })), pressed_bg: .Some(hue(if on { l.tint } else { l.press })), border_w: 1.0, border: .Some(hue(if on { l.accent } else { l.line })), radius: 4.0, font: type_of(0.0, REGULAR), pad: ui.Insets.zero() }), .Tap(.Preset(i)))
+                words_over(mut v, w, 28.0, "${pw} × ${ph}", 11.0, HALF, words)
             }
             x += w + 5.0
         }
@@ -145,12 +157,13 @@ priv fn draw_ground_choice(mut v: ui.View<Msg>, a: App) {
             // The words start after the little square, and the two sit in the middle together.
             let label = if white { "White paper" } else { "Transparent" }
             let lead = (w - v.measure_text(label, type_of(11.0, HALF)) - 21.0) / 2.0
-            v.button_box("press", label, .Fixed { pt: w }, .Fixed { pt: 26.0 }, v.style(ui.Style { bg: .Some(hue(if on { l.accent } else { l.field })), hover_bg: .Some(over), pressed_bg: .Some(over), color: .Some(ink), hover_color: .Some(ink), pressed_color: .Some(ink), font: type_of(11.0, HALF), pad: ui.Insets { left: lead + 21.0, top: 0.0, right: 0.0, bottom: 0.0 } }), .Tap(.White(white)))
+            v.button_box("press", label, .Fixed { pt: w }, .Fixed { pt: 26.0 }, v.style(ui.Style { bg: .Some(hue(if on { l.accent } else { l.field })), hover_bg: .Some(over), pressed_bg: .Some(over), font: type_of(0.0, REGULAR), pad: ui.Insets.zero() }), .Tap(.White(white)))
             v.describe_radio(on)
             v.stack("marks", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 26.0 } }) { mut v =>
                 if on { let d = hue(if l.dark { 0x141414 } else { 0xd0d0d0 }); block(mut v, 0.0, 0.0, w, 1.0, d); block(mut v, 0.0, 0.0, 1.0, 26.0, d) }
                 if white { block(mut v, w - 1.0, 0.0, 1.0, 26.0, hue(l.line)) }
                 round(mut v, lead, 6.0, 14.0, 14.0, 4.0, hue(l.field), hue(l.line))
+                write(mut v, lead + 21.0, 5.3, 15.4, label, 11.0, HALF, ink)
                 if !white { for (cx, cy) in [(1.0f32, 1.0f32), (7.0, 7.0)] { block(mut v, lead + cx, 6.0 + cy, 6.0, 6.0, hue(if l.dark { 0x4a4a4a } else { 0xd8d8d8 })) } }
                 v.decorative()
             }
@@ -236,7 +249,7 @@ priv fn draw_keys_sheet(mut v: ui.View<Msg>, a: App) {
     let l: view Look = a.look
     let tall = (a.h - 32.0).min(1147.0)
     sheet_box(mut v, a, 660.0, tall) { mut v =>
-        v.scroll("all", ui.Box { w: .Fixed { pt: 658.0 }, h: .Fixed { pt: tall - 2.0 } }) { mut v =>
+        v.stack("in", at_box(1.0, 1.0)) { mut v => v.scroll("all", ui.Box { w: .Fixed { pt: 658.0 }, h: .Fixed { pt: tall - 2.0 } }) { mut v =>
             v.stack("page", ui.Box { w: .Fixed { pt: 658.0 }, h: .Fixed { pt: 1145.0 } }) { mut v =>
                 let _ = spaced(mut v, 18.0, 19.2, 21.6, "Keyboard shortcuts", 18.0, HALF, hue(l.ink), -0.18)
                 key_group(mut v, a, 0, 18.0, 56.0, 273.63)
@@ -247,7 +260,7 @@ priv fn draw_keys_sheet(mut v: ui.View<Msg>, a: App) {
                 write(mut v, 18.0, 1113.73, 15.75, "On a Mac, ⌘ is the Command key and ⇧ is Shift. Single-key shortcuts pause while you are typing in a field.", 10.5, REGULAR, hue(l.faint))
                 sheet_close(mut v, a, 612.0)
             }
-        }
+        } }
     }
 }
 
@@ -269,7 +282,7 @@ priv fn key_group(mut v: ui.View<Msg>, a: App, g: u64, x: f32, y: f32, w: f32) {
         let all: f32 = -3.0
         for k in parts { all += key_wide(mut v, k) + 3.0 }
         let lines = lines_of(mut v, name, 11.0, REGULAR, wide - all - 12.0)
-        let h = 27.0 + (lines.len() - 1).to_f32() * 15.4
+        let h = (lines.len().to_f32() * 15.39).max(20.0) + 7.0
         let px = end - all
         for k in parts {
             let kw = key_wide(mut v, k)
