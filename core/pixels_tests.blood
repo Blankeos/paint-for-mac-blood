@@ -1,0 +1,61 @@
+namespace paint
+
+priv fn counted(w: u64, h: u64) -> Pix { let p = Pix.new(w, h, 0); for i in 0..w * h { p.px[i] = i.to_u32() | 0xff000000 }; p }
+
+test "areas join and meet" {
+    let a = Area { x: 2, y: 3, w: 4, h: 5 }
+    let b = Area { x: 5, y: 1, w: 10, h: 3 }
+    assert a.join(b) == Area { x: 2, y: 1, w: 13, h: 7 }
+    assert a.meet(b) == Area { x: 5, y: 3, w: 1, h: 1 }
+    assert a.meet(Area { x: 6, y: 3, w: 1, h: 1 }).is_empty()
+    assert a.join(Area {}) == a
+    assert area_around(-3.2, 1.5, 4.1, 99.0, 10, 8) == Area { x: 0, y: 1, w: 5, h: 7 }
+}
+
+test "colours lie over each other" {
+    let red = rgba(255, 0, 0, 255)
+    assert over(WHITE, red, 255) == red
+    assert over(WHITE, red, 0) == WHITE
+    assert over(WHITE, 0xff000000, 128) == rgba(127, 127, 127, 255)
+    assert over(CLEAR, red, 128) == rgba(255, 0, 0, 128)
+    // Half over half covers three quarters.
+    let c = over(rgba(0, 0, 255, 128), red, 128)
+    assert alpha_of(c) == 192
+    assert red_of(c) == 170 && blue_of(c) == 85
+    assert rub(red, 255) == 0
+    assert alpha_of(rub(red, 128)) == 127
+}
+
+test "cutting out and pasting back" {
+    let p = counted(7, 5)
+    let c = p.cut(Area { x: 2, y: 1, w: 3, h: 2 })
+    assert c.w == 3 && c.h == 2 && c.at(0, 0) == p.at(2, 1) && c.at(2, 1) == p.at(4, 2)
+    let q = Pix.new(7, 5, WHITE)
+    q.paste(c, -1, 4)
+    assert q.at(0, 4) == c.at(1, 0) && q.at(1, 4) == c.at(2, 0) && q.at(2, 4) == WHITE
+    q.paste(c, 6, 0)
+    assert q.at(6, 1) == c.at(0, 1)
+}
+
+test "flipping twice and four turns change nothing" {
+    let p = counted(70, 45)
+    let h = p.flip(.Horizontal)
+    assert h.at(0, 0) == p.at(69, 0) && h.at(69, 44) == p.at(0, 44)
+    let u = p.flip(.Vertical)
+    assert u.at(3, 0) == p.at(3, 44)
+    assert rows_equal(h.flip(.Horizontal).px, p.px) && rows_equal(u.flip(.Vertical).px, p.px)
+    let t = p.turn(true)
+    assert t.w == 45 && t.h == 70 && t.at(44, 0) == p.at(0, 0) && t.at(0, 0) == p.at(0, 44)
+    let b = p.turn(false)
+    assert b.at(0, 69) == p.at(0, 0) && b.at(0, 0) == p.at(69, 0)
+    assert rows_equal(t.turn(true).turn(true).turn(true).px, p.px) && rows_equal(t.turn(false).px, p.px)
+}
+
+test "blank and solid" {
+    let p = Pix.new(4, 4, WHITE)
+    assert p.is_only(WHITE) && p.is_solid()
+    p.put(3, 3, 0x00ffffff)
+    assert !p.is_only(WHITE) && !p.is_solid()
+    p.fill(p.whole(), 0x00123456)
+    assert p.is_only(CLEAR)
+}

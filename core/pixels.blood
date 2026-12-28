@@ -1,0 +1,218 @@
+/// Pictures in memory: one `u32` a pixel, red in the lowest byte and alpha in the highest, not premultiplied.
+namespace paint
+
+pub const WHITE: u32 = 0xffffffff
+pub const CLEAR: u32 = 0
+
+/// Whole pixels, from the top left.
+@derive(Copy, Eq, Show)
+pub struct Area { x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0 }
+
+pub fn Area.is_empty(a: Area) -> bool { a.w == 0 || a.h == 0 }
+pub fn Area.right(a: Area) -> u64 { a.x + a.w }
+pub fn Area.bottom(a: Area) -> u64 { a.y + a.h }
+
+pub fn Area.join(a: Area, b: Area) -> Area {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    let x = std.num.min<u64>(a.x, b.x)
+    let y = std.num.min<u64>(a.y, b.y)
+    Area { x, y, w: std.num.max<u64>(a.right(), b.right()) - x, h: std.num.max<u64>(a.bottom(), b.bottom()) - y }
+}
+
+pub fn Area.meet(a: Area, b: Area) -> Area {
+    let x = std.num.max<u64>(a.x, b.x)
+    let y = std.num.max<u64>(a.y, b.y)
+    let r = std.num.min<u64>(a.right(), b.right())
+    let d = std.num.min<u64>(a.bottom(), b.bottom())
+    if r <= x || d <= y { Area {} } else { Area { x, y, w: r - x, h: d - y } }
+}
+
+/// The whole pixels a stretch of the plane touches, inside a picture of `w` by `h`.
+pub fn area_around(x0: f64, y0: f64, x1: f64, y1: f64, w: u64, h: u64) -> Area {
+    let l = x0.floor().max(0.0).to_u64()
+    let t = y0.floor().max(0.0).to_u64()
+    let r = std.num.min<u64>(x1.ceil().max(0.0).to_u64(), w)
+    let b = std.num.min<u64>(y1.ceil().max(0.0).to_u64(), h)
+    if r <= l || b <= t { Area {} } else { Area { x: l, y: t, w: r - l, h: b - t } }
+}
+
+pub fn rgba(r: u32, g: u32, b: u32, a: u32) -> u32 { r | (g << 8) | (b << 16) | (a << 24) }
+pub fn red_of(c: u32) -> u32 { c & 255 }
+pub fn green_of(c: u32) -> u32 { (c >> 8) & 255 }
+pub fn blue_of(c: u32) -> u32 { (c >> 16) & 255 }
+pub fn alpha_of(c: u32) -> u32 { c >> 24 }
+
+/// `x / 255`, rounded, for `x` up to 255 times 255.
+@overflow(wrap)
+pub fn by_255(x: u32) -> u32 { let t = x + 128; (t + (t >> 8)) >> 8 }
+
+/// Lays colour `c` over `under`, where `a` of 255 is how much of the pixel it covers.
+@overflow(wrap)
+pub fn over(under: u32, c: u32, a: u32) -> u32 {
+    let sa = if a == 255 { alpha_of(c) } else { by_255(alpha_of(c) * a) }
+    if sa == 0 { return under }
+    if sa == 255 { return c }
+    let ua = alpha_of(under)
+    let left = 255 - sa
+    if ua == 255 {
+        // Two channels at a time.
+        let rb = (c & 0x00ff00ff) * sa + (under & 0x00ff00ff) * left + 0x00800080
+        let g = green_of(c) * sa + green_of(under) * left + 128
+        let rb2 = ((rb + ((rb >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff
+        let g2 = ((g + (g >> 8)) >> 8) & 255
+        return rb2 | (g2 << 8) | 0xff000000
+    }
+    if ua == 0 { return (c & 0x00ffffff) | (sa << 24) }
+    let back = by_255(ua * left)
+    let out = sa + back
+    let half = out / 2
+    rgba((red_of(c) * sa + red_of(under) * back + half) / out, (green_of(c) * sa + green_of(under) * back + half) / out, (blue_of(c) * sa + blue_of(under) * back + half) / out, out)
+}
+
+/// Takes `a` of 255 away from a pixel.
+@overflow(wrap)
+pub fn rub(under: u32, a: u32) -> u32 {
+    let left = by_255(alpha_of(under) * (255 - a))
+    if left == 0 { 0 } else { (under & 0x00ffffff) | (left << 24) }
+}
+
+pub struct Pix { w: u64, h: u64, px: Vec<u32> }
+
+pub fn Pix.new(w: u64, h: u64, fill: u32) -> Pix { Pix { w, h, px: Vec.filled<u32>(w * h, fill) } }
+pub fn Pix.empty() -> Pix { Pix { w: 0, h: 0, px: [] } }
+pub fn Pix.whole(p: Pix) -> Area { Area { x: 0, y: 0, w: p.w, h: p.h } }
+pub fn Pix.at(p: Pix, x: u64, y: u64) -> u32 { p.px[y * p.w + x] }
+pub fn Pix.put(mut p: Pix, x: u64, y: u64, c: u32) { p.px[y * p.w + x] = c }
+
+pub fn fill_row(mut row: [u32], c: u32) {
+    let v = std.simd.u32x4.splat(c)
+    let n = row.len()
+    let i: u64 = 0
+    while i + 16 <= n {
+        std.simd.u32x4.store_slice(v, mut row, i)
+        std.simd.u32x4.store_slice(v, mut row, i + 4)
+        std.simd.u32x4.store_slice(v, mut row, i + 8)
+        std.simd.u32x4.store_slice(v, mut row, i + 12)
+        i += 16
+    }
+    while i < n { row[i] = c; i += 1 }
+}
+
+pub fn rows_equal(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    let n = a.len()
+    let i: u64 = 0
+    while i + 8 <= n {
+        let x = std.simd.u32x4.load_slice(a, i) ^ std.simd.u32x4.load_slice(b, i)
+        let y = std.simd.u32x4.load_slice(a, i + 4) ^ std.simd.u32x4.load_slice(b, i + 4)
+        if std.simd.u32x4.reduce_max(x | y) != 0 { return false }
+        i += 8
+    }
+    while i < n { if a[i] != b[i] { return false }; i += 1 }
+    true
+}
+
+pub fn Pix.fill(mut p: Pix, a: Area, c: u32) {
+    let w = p.w
+    let r = a.meet(Area { x: 0, y: 0, w, h: p.h })
+    for y in r.y..r.bottom() { fill_row(mut p.px.slice_mut(y * w + r.x, y * w + r.right()), c) }
+}
+
+/// A copy of a part of it, which must lie inside.
+pub fn Pix.cut(p: Pix, a: Area) -> Pix {
+    let out: Vec<u32> = Vec.filled<u32>(a.w * a.h, 0)
+    for i in 0..a.h { let s = (a.y + i) * p.w + a.x; let _ = std.slice.copy_from<u32>(mut out.slice_mut(i * a.w, (i + 1) * a.w), p.px.view_of()[s..s + a.w]) }
+    Pix { w: a.w, h: a.h, px: out }
+}
+
+/// Puts `src` in with its corner at `x`, `y`, replacing what was there. What sticks out is left off.
+pub fn Pix.paste(mut p: Pix, src: Pix, x: i64, y: i64) {
+    let (w, h) = (p.w, p.h)
+    let from_x = if x < 0 { (0 - x).to_u64() } else { 0 }
+    let from_y = if y < 0 { (0 - y).to_u64() } else { 0 }
+    let to_x = if x > 0 { x.to_u64() } else { 0 }
+    let to_y = if y > 0 { y.to_u64() } else { 0 }
+    if from_x >= src.w || from_y >= src.h || to_x >= w || to_y >= h { return }
+    let wide = std.num.min<u64>(src.w - from_x, w - to_x)
+    let tall = std.num.min<u64>(src.h - from_y, h - to_y)
+    for i in 0..tall {
+        let s = (from_y + i) * src.w + from_x
+        let d = (to_y + i) * w + to_x
+        let _ = std.slice.copy_from<u32>(mut p.px.slice_mut(d, d + wide), src.px.view_of()[s..s + wide])
+    }
+}
+
+@derive(Copy, Eq, Show) pub enum Axis { Horizontal, Vertical }
+
+pub fn Pix.flip(p: Pix, axis: Axis) -> Pix {
+    let out: Vec<u32> = Vec.filled<u32>(p.px.len(), 0)
+    let w = p.w
+    if axis is .Vertical {
+        for i in 0..p.h { let y = p.h - 1 - i; let _ = std.slice.copy_from<u32>(mut out.slice_mut(i * w, (i + 1) * w), p.px.view_of()[y * w..(y + 1) * w]) }
+        return Pix { w: p.w, h: p.h, px: out }
+    }
+    for y in 0..p.h {
+        let from: [u32] = p.px.view_of()[y * w..(y + 1) * w]
+        let to: [u32] = out.slice_mut(y * w, (y + 1) * w)
+        for x in 0..w { to[x] = from[w - 1 - x] }
+    }
+    Pix { w: p.w, h: p.h, px: out }
+}
+
+/// Turned a quarter, clockwise or back. Works in small squares, so that near pixels stay near in memory.
+pub fn Pix.turn(p: Pix, clockwise: bool) -> Pix {
+    let (w, h) = (p.w, p.h)
+    let out: Vec<u32> = Vec.filled<u32>(w * h, 0)
+    let src: [u32] = p.px.view_of()
+    let side: u64 = 32
+    let by: u64 = 0
+    while by < h {
+        let to_y = std.num.min<u64>(by + side, h)
+        let bx: u64 = 0
+        while bx < w {
+            let to_x = std.num.min<u64>(bx + side, w)
+            for y in by..to_y {
+                let row = src[y * w + bx..y * w + to_x]
+                let k: u64 = 0
+                for c in row {
+                    let x = bx + k
+                    let at = if clockwise { x * h + (h - 1 - y) } else { (w - 1 - x) * h + y }
+                    out[at] = c
+                    k += 1
+                }
+            }
+            bx += side
+        }
+        by += side
+    }
+    Pix { w: h, h: w, px: out }
+}
+
+/// Whether every pixel is `c`. Of transparent pixels only the alpha counts.
+pub fn Pix.is_only(p: Pix, c: u32) -> bool {
+    if alpha_of(c) == 0 { for x in p.px { if x >> 24 != 0 { return false } }; return true }
+    for x in p.px { if x != c { return false } }
+    true
+}
+
+pub fn Pix.is_solid(p: Pix) -> bool {
+    for x in p.px { if x >> 24 != 255 { return false } }
+    true
+}
+
+/// Lays part of a layer over a picture of the same size. `strength` is the layer's opacity, of 255.
+pub fn Pix.lay(mut p: Pix, layer: Pix, strength: u32, a: Area) {
+    let w = p.w
+    for y in a.y..a.bottom() {
+        let from: [u32] = layer.px.view_of()[y * w + a.x..y * w + a.right()]
+        let to: [u32] = p.px.slice_mut(y * w + a.x, y * w + a.right())
+        if strength == 255 {
+            for i in 0..from.len() {
+                let c = from[i]
+                let al = c >> 24
+                if al == 255 { to[i] = c } else if al != 0 { to[i] = over(to[i], c, 255) }
+            }
+        } else { for i in 0..from.len() { let c = from[i]; if c >> 24 != 0 { to[i] = over(to[i], c, strength) } } }
+    }
+}

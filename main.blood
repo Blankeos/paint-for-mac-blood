@@ -1,0 +1,6 @@
+/// Paint for Mac, in Blood.
+namespace paint
+
+pub const APP_VERSION: str = "0.1.0"
+
+pub fn main() -> u8 { 0 }
