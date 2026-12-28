@@ -42,5 +42,3 @@ pub fn Typing.go(mut t: Typing, to: u64, keep: bool) { t.at = to; if !keep { t.f
 
 pub fn Typing.erase(mut t: Typing, to: u64) { if t.at == t.from { t.at = to }; t.insert("") }
 
-/// Which line the caret is on, and where that line starts.
-pub fn Typing.line(t: Typing, at: u64) -> (u64, u64) { let n: u64 = 0; for i in 0..at { if t.text.byte(i) == '\n' { n += 1 } }; (n, line_start(t.text, at)) }

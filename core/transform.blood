@@ -54,11 +54,6 @@ pub fn Transform.bounds(t: Transform) -> Frame {
     Frame { x: l, y: u, w: r - l, h: d - u }
 }
 
-pub fn Transform.has(t: Transform, p: Pt) -> bool {
-    let q = spin(p.x - t.cx, p.y - t.cy, 0.0 - t.angle)
-    q.x.abs() <= t.w / 2.0 && q.y.abs() <= t.h / 2.0
-}
-
 /// The handle for turning starts above the middle of the top, so straight up is zero.
 pub fn Transform.angle_to(t: Transform, p: Pt) -> f64 { tidy_angle((p.y - t.cy).atan2(p.x - t.cx) + PI / 2.0) }
 

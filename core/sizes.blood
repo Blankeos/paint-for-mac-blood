@@ -51,14 +51,6 @@ pub fn write_bytes(bytes: Option<u64>) -> str {
     "${fixed(n.to_f64() / 1048576.0, 2)} MB"
 }
 
-/// 1234567 as 1,234,567.
-pub fn grouped(n: u64) -> str {
-    let s = "${n}"
-    let out = ""
-    for i in 0..s.len() { if i > 0 && (s.len() - i) % 3 == 0 { out.push(",") }; out.push(s[i..i + 1]) }
-    out
-}
-
 /// The name of a file without its folder and its ending.
 pub fn file_stem(path: str) -> str {
     let from: u64 = 0

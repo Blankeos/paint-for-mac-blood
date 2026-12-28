@@ -23,9 +23,8 @@ test "a side changes one direction only, even when turned" {
     assert near(a.w, 30.0) && near(a.h, 10.0) && near(a.cy, 10.0) && near(a.cx, 0.0)
 }
 
-test "points inside a turned box" {
+test "the room a turned box takes" {
     let t = Transform { cx: 0.0, cy: 0.0, w: 100.0, h: 2.0, angle: PI / 4.0 }
-    assert t.has(Pt { x: 30.0, y: 30.0 }) && !t.has(Pt { x: 30.0, y: 0.0 })
     let b = t.bounds()
     assert near(b.w, 102.0 / 2.0f64.sqrt()) && near(b.h, b.w)
     assert near(t.angle_to(Pt { x: 0.0, y: -10.0 }), 0.0) && near(t.angle_to(Pt { x: 10.0, y: 0.0 }), PI / 2.0)

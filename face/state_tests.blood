@@ -1,0 +1,142 @@
+/// What the window does with a press, a key or a picture, without a window.
+namespace paint
+
+priv fn app() -> App {
+    let a = App.new(Prefs {}, false)
+    a.c.lay_out(984.0, 590.0)
+    a
+}
+
+priv const SHIFT: ui.Mods = ui.Mods { shift: true }
+
+/// Makes the canvas differ from how it began.
+priv fn spoil(mut a: App) {
+    a.c.down(Pt { x: 492.0, y: 295.0 }, .Left, Held {}, 1)
+    a.c.up(Pt { x: 492.0, y: 295.0 }, Held {})
+}
+
+priv fn wants_open(a: App) -> bool { for n in a.needs { if n is .Open { return true } }; false }
+
+test "letters pick tools and change sizes" {
+    let a = app()
+    for (key, tool) in [("v", Tool.Select), ("h", .Hand), ("p", .Pencil), ("b", .Brush), ("e", .Eraser), ("l", .Line), ("r", .Rect), ("o", .Ellipse), ("g", .Fill), ("i", .Eyedropper), ("t", .Text)] {
+        a.letter(key, ui.Mods {})
+        assert a.c.tool == tool
+    }
+    a.letter("b", ui.Mods {})
+    let was = a.size()
+    a.letter("]", ui.Mods {})
+    assert a.size() > was
+    a.letter("[", ui.Mods {})
+    assert a.size() == was
+}
+
+test "x swaps the colours, and capitals are commands" {
+    let a = app()
+    a.paint(0x22b14c, false, true)
+    a.letter("x", ui.Mods {})
+    assert a.prefs.color == 0xffffff && a.prefs.second == 0x22b14c && a.c.color == 0xffffff
+    a.letter("D", SHIFT)
+    assert a.look.dark && a.prefs.shade == .Some(.Dark)
+    a.letter("T", SHIFT)
+    assert a.c.tool == .Select && a.c.has_selection()
+    a.letter("?", SHIFT)
+    assert a.sheet == .Keys && a.covered()
+}
+
+test "a new canvas needs a size that fits" {
+    let a = app()
+    a.act(.New)
+    assert a.sheet == .New && a.form.fault().len() == 0
+    a.hear(.Wide("9"))
+    assert a.form.fault().len() > 0
+    a.hear(.Tap(.Submit))
+    assert a.sheet == .New && a.c.doc.w == 800
+    a.hear(.Wide("3000"))
+    a.hear(.Tall("3000"))
+    assert a.form.fault().len() > 0
+    a.hear(.Wide("12a0b0"))
+    a.hear(.Tall("640"))
+    assert a.form.w == "1200"
+    a.hear(.Tap(.White(false)))
+    a.hear(.Tap(.Submit))
+    assert !a.covered() && a.c.doc.w == 1200 && a.c.doc.h == 640 && !a.c.doc.white
+}
+
+test "resizing can be undone" {
+    let a = app()
+    a.act(.Resize)
+    a.hear(.Tap(.Preset(1)))
+    a.hear(.Tap(.Submit))
+    assert a.c.doc.w == 1024 && a.c.doc.h == 768
+    a.act(.Undo)
+    assert a.c.doc.w == 800 && a.c.doc.h == 600
+}
+
+test "only a canvas with work on it asks before it is replaced" {
+    let a = app()
+    a.act(.Open)
+    assert wants_open(a) && a.sheet == .None
+    a.needs = []
+    spoil(mut a)
+    a.act(.Open)
+    assert !wants_open(a) && a.sheet is .Sure { .. }
+    a.hear(.Tap(.Close))
+    assert !wants_open(a) && !a.covered()
+    a.act(.Open)
+    a.hear(.Tap(.Submit))
+    assert wants_open(a) && !a.covered()
+}
+
+test "a pasted picture becomes the canvas" {
+    let a = app()
+    a.pasted(.None, false)
+    assert a.toast.text == "No image found on the clipboard."
+    a.pasted(.Some(Pix.new(40, 30, pixel_of(0x22b14c))), false)
+    assert a.c.doc.w == 40 && a.c.doc.h == 30 && a.c.doc.white && !a.c.doc.dirty() && a.title().starts_with("Pasted image")
+    spoil(mut a)
+    a.pasted(.Some(Pix.new(20, 10, CLEAR)), false)
+    assert a.c.doc.w == 40 && a.sheet is .Sure { .. }
+    a.hear(.Tap(.Submit))
+    assert a.c.doc.w == 20 && !a.c.doc.white
+}
+
+test "files that are not pictures are turned away" {
+    let a = app()
+    a.dropped("/x/notes.txt")
+    assert a.needs.len() == 0 && a.toast.tone == .Bad
+    a.dropped("/x/Cat.WEBP")
+    assert a.needs.len() == 1
+}
+
+test "layers: add, name, hide, fade, merge, remove" {
+    let a = app()
+    a.act(.AddLayer)
+    assert a.c.doc.layers.len() == 2
+    let id = a.c.doc.active
+    a.hear(.Tap(.Rename(id)))
+    a.hear(.Name("Sky"))
+    a.hear(.Tap(.Named { keep: true }))
+    assert a.c.doc.layers[a.c.doc.at()].name == "Sky" && a.naming.is_none()
+    a.hear(.Tap(.Rename(id)))
+    a.hear(.Name("Sea"))
+    a.hear(.Tap(.Named { keep: false }))
+    assert a.c.doc.layers[a.c.doc.at()].name == "Sky"
+    a.hear(.Tap(.Eye(id)))
+    assert !a.c.doc.layers[a.c.doc.at()].visible
+    a.hear(.Tap(.Eye(id)))
+    a.act(.MergeLayer)
+    assert a.c.doc.layers.len() == 1
+    a.act(.Undo)
+    a.act(.DropLayer)
+    assert a.c.doc.layers.len() == 1
+    a.act(.DropLayer)
+    assert a.c.doc.layers.len() == 1
+}
+
+test "a picture survives being written as a PNG" {
+    let p = Pix.new(17, 9, CLEAR)
+    for y in 0..9u64 { for x in 0..17u64 { p.put(x, y, rgba((x * 15).to_u32(), (y * 28).to_u32(), 77, if x < 4 { 0 } else { (x * 15).to_u32() })) } }
+    let back = try { image.png_decode(png_of(p).view_of(), image.Caps.default(), .Libpng)? } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+    assert back.w == 17 && back.h == 9 && back.pixels == bytes_of_pixels(p.px.view_of())
+}

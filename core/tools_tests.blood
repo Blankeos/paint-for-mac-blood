@@ -3,7 +3,7 @@ namespace paint
 test "keys pick tools" {
     assert tool_of("B") == .Some(.Brush) && tool_of("V") == .Some(.Select) && tool_of("Z") == .None
     assert Tool.Brush.step() == 3.0 && Tool.Pencil.step() == 1.0 && Tool.Text.step() == 4.0 && Tool.Line.step() == 1.0
-    assert !Tool.Fill.has_size() && Tool.Eraser.is_brush() && Tool.Rect.is_shape()
+    assert !Tool.Fill.has_size() && Tool.Eraser.is_brush()
 }
 
 test "colours are read and written" {
@@ -33,7 +33,6 @@ test "a resized canvas keeps its anchor" {
 
 test "sizes of files" {
     assert write_bytes(.None) == "—" && write_bytes(.Some(512)) == "512 B" && write_bytes(.Some(9830)) == "9.6 KB" && write_bytes(.Some(200 * 1024)) == "200 KB" && write_bytes(.Some(1572864)) == "1.50 MB"
-    assert grouped(6000000) == "6,000,000" && grouped(999) == "999"
 }
 
 test "names of files" {
@@ -44,7 +43,7 @@ test "names of files" {
 test "typing" {
     let t = Typing {}
     t.insert("Héllo\r\nyou")
-    assert t.text == "Héllo\nyou" && t.at == 10 && t.line(t.at) == (1, 7)
+    assert t.text == "Héllo\nyou" && t.at == 10
     t.go(before(t.text, 3), true)
     assert t.at == 1 && t.picked() == "éllo\nyou"
     t.erase(0)

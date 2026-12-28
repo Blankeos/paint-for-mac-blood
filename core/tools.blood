@@ -25,7 +25,6 @@ pub const TOOLS: [Tool; 11] = [.Select, .Hand, .Pencil, .Brush, .Eraser, .Text, 
 
 pub fn Tool.has_size(t: Tool) -> bool { t.facts().most > 0.0 }
 pub fn Tool.is_brush(t: Tool) -> bool { t is .Pencil | .Brush | .Eraser }
-pub fn Tool.is_shape(t: Tool) -> bool { t is .Line | .Rect | .Ellipse }
 
 /// The tool a key picks, in upper case.
 pub fn tool_of(key: str) -> Option<Tool> { for t in TOOLS { if t.facts().key == key { return .Some(t) } }; .None }
