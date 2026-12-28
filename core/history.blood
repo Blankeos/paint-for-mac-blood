@@ -1,0 +1,178 @@
+/// Undo. A picture is kept as squares of 128 pixels, and a step only keeps the squares it changed: the others are shared with the step before.
+namespace paint
+
+pub const SQUARE: u64 = 128
+/// Steps are dropped from the far end once they take more than this, or once there are too many.
+pub const HISTORY_BYTES: u64 = 80 * 1024 * 1024
+pub const HISTORY_STEPS: u64 = 200
+
+/// A square that is one colour all over is only that colour, marked by the top bit.
+priv const PLAIN: u64 = 0x8000000000000000
+
+/// Where the squares are kept, and how many steps use each.
+pub struct Shelf { cells: Vec<Vec<u32>>, uses: Vec<u32>, free: Vec<u32>, bytes: u64 = 0 }
+
+pub fn Shelf.new() -> Shelf { Shelf { cells: [], uses: [], free: [] } }
+
+pub fn squares_in(n: u64) -> u64 { (n + SQUARE - 1) / SQUARE }
+
+/// The pixels square `i` of a picture covers.
+pub fn square_area(i: u64, w: u64, h: u64) -> Area {
+    let across = squares_in(w)
+    let (x, y) = (i % across * SQUARE, i / across * SQUARE)
+    Area { x, y, w: std.num.min<u64>(SQUARE, w - x), h: std.num.min<u64>(SQUARE, h - y) }
+}
+
+priv fn Shelf.use_again(mut s: Shelf, r: u64) -> u64 { if r & PLAIN == 0 { s.uses[r] = s.uses[r] + 1 }; r }
+
+priv fn Shelf.let_go(mut s: Shelf, r: u64) {
+    if r & PLAIN != 0 { return }
+    s.uses[r] = s.uses[r] - 1
+    if s.uses[r] == 0 {
+        s.bytes -= s.cells[r].len() * 4
+        s.cells[r] = []
+        s.free.push(r.to_u32())
+    }
+}
+
+/// Whether what is kept as `r` is what the picture has in `a`.
+priv fn Shelf.same(s: Shelf, r: u64, p: Pix, a: Area) -> bool {
+    for y in 0..a.h {
+        let from = (a.y + y) * p.w + a.x
+        let row: [u32] = p.px.view_of()[from..from + a.w]
+        if r & PLAIN != 0 { let c = r.to_u32(); for x in row { if x != c { return false } } }
+        else if !rows_equal(row, s.cells[r].view_of()[y * a.w..(y + 1) * a.w]) { return false }
+    }
+    true
+}
+
+priv fn Shelf.keep(mut s: Shelf, p: Pix, a: Area) -> u64 {
+    let first = p.at(a.x, a.y)
+    if s.same(PLAIN | first.to_u64(), p, a) { return PLAIN | first.to_u64() }
+    let cell = p.cut(a).px
+    s.bytes += cell.len() * 4
+    if s.free.len() > 0 {
+        let i = s.free[s.free.len() - 1]
+        s.free.truncate(s.free.len() - 1)
+        s.cells[i.to_u64()] = move cell
+        s.uses[i.to_u64()] = 1
+        return i.to_u64()
+    }
+    s.cells.push(move cell)
+    s.uses.push(1)
+    s.cells.len() - 1
+}
+
+/// Puts a kept square back into a picture.
+priv fn Shelf.restore(s: Shelf, r: u64, mut p: Pix, a: Area) {
+    if r & PLAIN != 0 { p.fill(a, r.to_u32()); return }
+    let w = p.w
+    for y in 0..a.h {
+        let to = (a.y + y) * w + a.x
+        let _ = std.slice.copy_from<u32>(mut p.px.slice_mut(to, to + a.w), s.cells[r].view_of()[y * a.w..(y + 1) * a.w])
+    }
+}
+
+pub struct Layer {
+    id: u64
+    name: str
+    visible: bool = true
+    opacity: f64 = 1.0
+    pix: Pix
+    /// What was painted on since the last step was kept.
+    touched: Area = Area {}
+    /// Counts changes, for the small picture of the layer.
+    rev: u64 = 0
+}
+
+/// One layer in one step.
+pub struct Sheet { id: u64, name: str, visible: bool, opacity: f64, squares: Vec<u64> }
+
+pub struct Step { id: u64, w: u64, h: u64, white: bool, active: u64, sheets: Vec<Sheet> }
+
+pub struct History { steps: Vec<Step>, at: u64 = 0, shelf: Shelf, most_bytes: u64 = HISTORY_BYTES, most_steps: u64 = HISTORY_STEPS }
+
+pub fn History.new() -> History { History { steps: [], shelf: Shelf.new() } }
+pub fn History.can_undo(h: History) -> bool { h.at > 0 }
+pub fn History.can_redo(h: History) -> bool { h.at + 1 < h.steps.len() }
+
+priv fn drop_step(mut s: Shelf, move step: Step) { for sheet in step.sheets { for r in sheet.squares { s.let_go(r) } } }
+
+pub fn History.clear(mut h: History) { h.steps = []; h.at = 0; h.shelf = Shelf.new() }
+
+/// Keeps how things are now as a step. Says no, and keeps nothing, when nothing changed since the last one.
+pub fn History.keep(mut h: History, id: u64, w: u64, tall: u64, white: bool, active: u64, mut layers: Vec<Layer>) -> bool {
+    let sheets: Vec<Sheet> = []
+    let many = squares_in(w) * squares_in(tall)
+    let last = h.at
+    let known = h.steps.len() > 0
+    let alike = known && h.steps[last].w == w && h.steps[last].h == tall
+    let changed = !known || !alike || h.steps[last].white != white || h.steps[last].sheets.len() != layers.len()
+    let n: u64 = 0
+    for l in mut layers {
+        let squares: Vec<u64> = Vec.with_capacity<u64>(many)
+        let was: Option<u64> = if alike { sheet_at(h.steps[last].sheets, l.id) } else { .None }
+        for i in 0..many {
+            let a = square_area(i, w, tall)
+            if was is .Some(k) {
+                let r = h.steps[last].sheets[k].squares[i]
+                if l.touched.meet(a).is_empty() || h.shelf.same(r, l.pix, a) { squares.push(h.shelf.use_again(r)); continue }
+            }
+            squares.push(h.shelf.keep(l.pix, a))
+            changed = true
+        }
+        if !changed { let s: view Sheet = h.steps[last].sheets[n]; if s.id != l.id || s.name != l.name || s.visible != l.visible || s.opacity != l.opacity { changed = true } }
+        sheets.push(Sheet { id: l.id, name: l.name.clone(), visible: l.visible, opacity: l.opacity, squares })
+        l.touched = Area {}
+        n += 1
+    }
+    let step = Step { id, w, h: tall, white, active, sheets }
+    if !changed { drop_step(mut h.shelf, move step); return false }
+    // What was undone is gone for good once something else happens.
+    while h.steps.len() > h.at + 1 { if move (try h.steps.pop()).ok() is .Some(s) { drop_step(mut h.shelf, move s) } }
+    h.steps.push(move step)
+    h.at = h.steps.len() - 1
+    while (h.shelf.bytes > h.most_bytes || h.steps.len() > h.most_steps) && h.steps.len() > 2 { if move (try h.steps.remove(0)).ok() is .Some(s) { drop_step(mut h.shelf, move s) }; h.at -= 1 }
+    true
+}
+
+/// Goes one step back or on. Gives the pictures of that step, and what is different in them.
+pub fn History.go(mut h: History, back: bool, move layers: Vec<Layer>) -> (Vec<Layer>, Area) {
+    let from = h.at
+    let to = if back { h.at - 1 } else { h.at + 1 }
+    h.at = to
+    let (w, tall) = (h.steps[to].w, h.steps[to].h)
+    let same_size = h.steps[from].w == w && h.steps[from].h == tall
+    let old: Vec<Option<Layer>> = []
+    for l in move layers { old.push(.Some(move l)) }
+    let out: Vec<Layer> = []
+    let changed = Area {}
+    let order = h.steps[from].sheets.len() != h.steps[to].sheets.len()
+    for n in 0..h.steps[to].sheets.len() {
+        let sheet: view Sheet = h.steps[to].sheets[n]
+        let was: Option<u64> = if same_size { sheet_at(h.steps[from].sheets, sheet.id) } else { .None }
+        if was is .Some(k) { if k != n || h.steps[from].sheets[k].visible != sheet.visible || h.steps[from].sheets[k].opacity != sheet.opacity { order = true } }
+        let kept: Option<Layer> = .None
+        if was is .Some(_) { for i in 0..old.len() { if old[i] is .Some(l) { if l.id == sheet.id { kept = std.mem.take(mut old[i]); break } } } }
+        let fresh = kept is .None
+        let l: Layer = match move kept { .Some(l) => l, .None => Layer { id: sheet.id, name: "", pix: Pix.new(w, tall, 0) } }
+        for i in 0..sheet.squares.len() {
+            let a = square_area(i, w, tall)
+            let r = sheet.squares[i]
+            if !fresh && l.touched.meet(a).is_empty() { if was is .Some(k) { if h.steps[from].sheets[k].squares[i] == r { continue } } }
+            h.shelf.restore(r, mut l.pix, a)
+            changed = changed.join(a)
+            l.rev += 1
+        }
+        l.name = sheet.name.clone()
+        l.visible = sheet.visible
+        l.opacity = sheet.opacity
+        l.touched = Area {}
+        out.push(move l)
+    }
+    if order || !same_size { changed = Area { x: 0, y: 0, w, h: tall } }
+    (out, changed)
+}
+
+/// Which of the layers of a step this one is.
+priv fn sheet_at(sheets: Vec<Sheet>, id: u64) -> Option<u64> { for i in 0..sheets.len() { if sheets[i].id == id { return .Some(i) } }; .None }

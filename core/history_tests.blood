@@ -1,0 +1,86 @@
+namespace paint
+
+priv fn one(w: u64, h: u64) -> Vec<Layer> { [Layer { id: 1, name: "Background", pix: Pix.new(w, h, WHITE) }] }
+
+priv fn dab(mut l: Layer, x: u64, y: u64, c: u32) { l.pix.put(x, y, c); l.touched = l.touched.join(Area { x, y, w: 1, h: 1 }) }
+
+test "a step keeps only the squares that changed" {
+    let h = History.new()
+    let ls = one(600, 400)
+    assert h.keep(1, 600, 400, true, 1, mut ls) && h.shelf.bytes == 0
+    dab(mut ls[0], 5, 5, 7)
+    assert h.keep(2, 600, 400, true, 1, mut ls) && h.shelf.bytes == SQUARE * SQUARE * 4
+    dab(mut ls[0], 599, 399, 7)
+    assert h.keep(3, 600, 400, true, 1, mut ls) && h.shelf.bytes == SQUARE * SQUARE * 4 + 88 * 16 * 4
+    assert h.steps.len() == 3 && h.can_undo() && !h.can_redo()
+}
+
+test "nothing changed, nothing kept" {
+    let h = History.new()
+    let ls = one(100, 100)
+    assert h.keep(1, 100, 100, true, 1, mut ls)
+    ls[0].touched = ls[0].pix.whole()
+    assert !h.keep(2, 100, 100, true, 1, mut ls) && h.steps.len() == 1
+    ls[0].opacity = 0.5
+    assert h.keep(3, 100, 100, true, 1, mut ls)
+    ls[0].name = "Paper"
+    assert h.keep(4, 100, 100, true, 1, mut ls) && h.steps.len() == 3
+}
+
+test "back and on again gives the same pixels" {
+    let h = History.new()
+    let ls = one(300, 200)
+    let _ = h.keep(1, 300, 200, true, 1, mut ls)
+    let looks: Vec<Vec<u32>> = [ls[0].pix.px.clone()]
+    for i in 0..6u64 {
+        dab(mut ls[0], i * 47, i * 31, i.to_u32())
+        let _ = h.keep(2 + i, 300, 200, true, 1, mut ls)
+        looks.push(ls[0].pix.px.clone())
+    }
+    for i in 0..6u64 {
+        let (next, changed) = h.go(true, move ls)
+        ls = next
+        assert rows_equal(ls[0].pix.px, looks[5 - i]) && !changed.is_empty() && changed.w <= SQUARE
+    }
+    assert !h.can_undo()
+    for i in 0..3u64 { let (next, _) = h.go(false, move ls); ls = next; assert rows_equal(ls[0].pix.px, looks[i + 1]) }
+    dab(mut ls[0], 1, 1, 99)
+    let _ = h.keep(20, 300, 200, true, 1, mut ls)
+    assert !h.can_redo() && h.steps.len() == 5
+}
+
+test "layers that were added go, and come back" {
+    let h = History.new()
+    let ls = one(150, 150)
+    let _ = h.keep(1, 150, 150, true, 1, mut ls)
+    ls.push(Layer { id: 2, name: "Layer 1", pix: Pix.new(150, 150, 0) })
+    dab(mut ls[1], 140, 140, 5)
+    let _ = h.keep(2, 150, 150, true, 2, mut ls)
+    let (back, all) = h.go(true, move ls)
+    assert back.len() == 1 && all.w == 150
+    let (on, _) = h.go(false, move back)
+    assert on.len() == 2 && on[1].name == "Layer 1" && on[1].pix.at(140, 140) == 5
+}
+
+test "the oldest steps go first, and two always stay" {
+    let h = History.new()
+    h.most_steps = 5
+    let ls = one(64, 64)
+    for i in 0..20u64 { dab(mut ls[0], i, 0, 3); let _ = h.keep(i, 64, 64, true, 1, mut ls) }
+    assert h.steps.len() == 5 && h.at == 4 && h.steps[0].id == 15 && h.shelf.bytes == 5 * 64 * 64 * 4
+    h.most_bytes = 1
+    dab(mut ls[0], 1, 1, 3)
+    let _ = h.keep(99, 64, 64, true, 1, mut ls)
+    assert h.steps.len() == 2 && h.can_undo()
+}
+
+test "another size is another picture" {
+    let h = History.new()
+    let ls = one(200, 100)
+    dab(mut ls[0], 199, 99, 5)
+    let _ = h.keep(1, 200, 100, true, 1, mut ls)
+    ls[0].pix = ls[0].pix.turn(true)
+    let _ = h.keep(2, 100, 200, true, 1, mut ls)
+    let (back, _) = h.go(true, move ls)
+    assert back[0].pix.w == 200 && back[0].pix.at(199, 99) == 5
+}
