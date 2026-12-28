@@ -1,0 +1,78 @@
+/// The colours of the two themes, as 0xRRGGBB, and the type.
+namespace paint
+
+pub struct Look {
+    dark: bool
+    /// Behind the title, the menus and the line at the bottom.
+    chrome: u32
+    /// Behind the tools, the layers, menus and dialogs.
+    panel: u32
+    /// Around the picture.
+    desk: u32
+    /// Behind fields and quiet buttons.
+    field: u32
+    edge: u32
+    soft_edge: u32
+    /// Around controls, and what is left of a slider.
+    line: u32
+    ink: u32
+    /// Icons and the words of controls.
+    soft: u32
+    dim: u32
+    faint: u32
+    hover: u32
+    press: u32
+    accent: u32
+    strong: u32
+    /// The accent under the pointer.
+    lit: u32
+    on_accent: u32
+    /// What is chosen.
+    tint: u32
+    tint_edge: u32
+    /// Large buttons of the ribbon at rest.
+    big: u32
+    toast: u32
+    toast_edge: u32
+    bad: u32
+    danger: u32
+    on_danger: u32
+    /// Around a swatch, and around the two colours in use.
+    ring: f64
+    well_ring: f64
+}
+
+pub fn Look.of(dark: bool) -> Look {
+    if dark {
+        return Look {
+            dark: true, chrome: 0x202020, panel: 0x2b2b2b, desk: 0x1b1b1b, field: 0x2d2d2d, edge: 0x3a3a3a, soft_edge: 0x333333, line: 0x3f3f3f
+            ink: 0xf3f3f3, soft: 0xdedede, dim: 0xb5b5b5, faint: 0x9a9a9a, hover: 0x353535, press: 0x414141
+            accent: 0x4cc2ff, strong: 0x78d2ff, lit: 0x70d0ff, on_accent: 0x001a2e, tint: mixed(0x2b2b2b, 0x4cc2ff, 0.17), tint_edge: mixed(mixed(0x2b2b2b, 0x4cc2ff, 0.17), 0x4cc2ff, 0.3)
+            big: 0x242424, toast: 0x2d2d2d, toast_edge: 0x454545, bad: 0xff99a4, danger: 0x4a1f1f, on_danger: 0xffb4ab, ring: 0.22, well_ring: 0.3
+        }
+    }
+    Look {
+        dark: false, chrome: 0xf9f9f9, panel: 0xffffff, desk: 0xf0f0f0, field: 0xffffff, edge: 0xe5e5e5, soft_edge: 0xececec, line: 0xdcdcdc
+        ink: 0x1c1c1c, soft: 0x3c3c3c, dim: 0x5f5f5f, faint: 0x7a7a7a, hover: 0xf0f0f0, press: 0xe5e5e5
+        accent: 0x0067c0, strong: 0x005a9e, lit: 0x005a9e, on_accent: 0xffffff, tint: 0xcfe4f7, tint_edge: mixed(0xcfe4f7, 0x0067c0, 0.3)
+        big: 0xf9f9f9, toast: 0xffffff, toast_edge: 0xe5e5e5, bad: 0xc42b1c, danger: 0xfde8e8, on_danger: 0xb42318, ring: 0.18, well_ring: 0.26
+    }
+}
+
+pub fn hue(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// An ink that is only partly there, already mixed with its ground.
+pub fn wash(under: u32, ink: u32, k: f64) -> ui.Color { hue(mixed(under, ink, k)) }
+
+// ---- Type
+
+/// Selawik in its three weights, and the letters of keys.
+pub const REGULAR: u8 = 16
+pub const HALF: u8 = 17
+pub const BOLD: u8 = 18
+pub const KEYS: u8 = 19
+pub const SERIF: u8 = 20
+pub const MONO: u8 = 21
+pub const SERIF_ITALIC: u8 = 22
+
+pub fn type_of(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
